@@ -1,28 +1,28 @@
 # Alerto
 
-Un mapa para saber qué pasa en tu zona: choques, bloqueos, incendios, cortes de luz y más. Lo que alguien avisa lo confirman los vecinos, y cada aviso vence solo.
+Una app para saber qué pasa en tu zona: choques, bloqueos, incendios, cortes de luz y más. Lo que alguien avisa lo confirman los vecinos, y cada aviso vence solo. Tiene app de Android, versión web y servidor.
 
-**[Ver la demostración](https://cesarveraa.github.io/alerto/)** (con avisos inventados en calles de La Paz)
+| El mapa | Un aviso | Avisar algo | Tu zona |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/app-mapa.png" alt="Mapa de avisos en el teléfono" width="200"> | <img src="docs/app-aviso.png" alt="Detalle de un aviso con sus votos" width="200"> | <img src="docs/app-avisar.png" alt="Elegir qué está pasando" width="200"> | <img src="docs/app-zona.png" alt="Elegir la zona en el mapa" width="200"> |
 
-![Mapa y lista de avisos](docs/inicio.png)
+**[Descargar la app de demostración para Android](https://cesarveraa.github.io/alerto/alerto.apk)** o **[abrirla en el navegador](https://cesarveraa.github.io/alerto/)**. Las dos traen avisos inventados en calles de La Paz y funcionan sin servidor.
 
 > Alerto no llama a nadie. En una emergencia, en La Paz: Policía **110**, Bomberos **119**, Ambulancia **165**.
 
 ## Qué se puede hacer
 
-- **Avisar algo** en tres pasos: qué es, dónde y un detalle.
-- **Decir si sigue o si ya terminó.** Un aviso queda confirmado con tres vecinos.
+- **Avisar algo** en tres pasos: qué es, dónde y un detalle. El lugar se toca en el mapa o se toma de tu ubicación.
+- **Decir si sigue o si ya terminó.** Un aviso queda confirmado con tres vecinos, y los votos se ven en vivo.
 - **No repetir.** Si ya hay un aviso igual a menos de 250 metros, te propone confirmarlo en vez de crear otro.
-- **Marcar tu zona** y ver primero lo que está cerca.
-- **Filtrar** por peligro, cuidado al pasar o servicios.
-
-| Un aviso | Avisar algo | En el celular |
-| :---: | :---: | :---: |
-| ![Detalle de un aviso](docs/detalle.png) | ![Tipos de aviso](docs/tipos.png) | <img src="docs/celular.png" alt="En el celular" width="220"> |
+- **Marcar tu zona** para ver primero lo cercano y recibir una notificación cuando pase algo, también con la app cerrada.
+- **Filtrar** por peligro, cuidado o servicios.
+- **Ver lo último que llegó** cuando no hay internet.
+- **Denunciar un aviso.** Con tres denuncias se esconde hasta que alguien lo revise.
 
 ## Cuánto dura un aviso
 
-Un aviso sale del mapa cuando la mayoría dice que ya terminó, con al menos tres personas, o cuando pasa su tiempo sin que nadie lo confirme. Cada confirmación reinicia la cuenta.
+Un aviso sale del mapa cuando lo cierra quien avisó, cuando la mayoría dice que ya terminó, con al menos tres personas, o cuando pasa su tiempo sin que nadie lo confirme. Cada confirmación reinicia la cuenta.
 
 | Tipo | Horas |
 | --- | ---: |
@@ -33,39 +33,85 @@ Un aviso sale del mapa cuando la mayoría dice que ya terminó, con al menos tre
 | Deslizamiento | 24 |
 | Calle dañada | 72 |
 
-Estos tiempos los elegimos nosotros, no salen de datos reales. Las reglas están en [`src/datos/reglas.ts`](src/datos/reglas.ts).
+Estos tiempos los elegimos nosotros, no salen de datos reales. Las reglas están en [`nucleo/reglas.ts`](nucleo/reglas.ts).
 
 ## Cuidar a las personas
 
-La página pide contar qué pasa, no quién fue: nada de nombres, placas ni señas de personas. Lo que nadie confirmó lleva un borde cortado y dice «sin confirmar».
+- **No hay cuentas.** El servidor le da a cada teléfono una clave al azar y no pide nombre, correo ni número.
+- **Tu zona no sale del teléfono.** La app baja la lista completa de avisos y busca ahí los que te tocan.
+- **La ubicación se lee solo cuando tocas el botón**, y el lugar de un aviso se guarda con unos diez metros de margen.
+- **Se cuenta qué pasa, no quién fue.** La app pide no escribir nombres, placas ni señas de personas. Lo que nadie confirmó lleva un borde cortado y dice «sin confirmar».
+- **Hay límites:** cinco avisos por hora desde cada teléfono, y nadie vota su propio aviso.
+
+## Versión web
+
+La misma app, para la computadora. En el teléfono el panel es una hoja que se arrastra; en una pantalla ancha queda al costado.
+
+![Mapa y lista de avisos en la computadora](docs/web.png)
+
+## Cómo está hecho
+
+| Carpeta | Qué tiene |
+| --- | --- |
+| `nucleo/` | Las reglas y la API, sin depender de dónde corren |
+| `servidor/` | Express y PostgreSQL. Los cambios llegan en vivo con eventos del servidor (SSE) |
+| `src/` | La interfaz, con React y Leaflet |
+| `android/` | La app, con Capacitor: ubicación, botón de atrás y notificaciones |
+| `pruebas/` | Las mismas pruebas en memoria y en PostgreSQL, y un recorrido con dos vecinos en Chrome |
+
+En la demostración, las reglas de `nucleo/` corren dentro del navegador o del teléfono, en lugar del servidor. El mapa es de [OpenStreetMap](https://www.openstreetmap.org/copyright). No hace falta ninguna clave de terceros.
 
 ## Correrlo en tu computadora
 
-Con Node.js 22 o más nuevo:
+Con Docker:
 
 ```bash
 git clone https://github.com/cesarveraa/alerto.git
 cd alerto
-npm install
-npm run dev
+CLAVE_MODERACION=una-clave-larga docker compose up -d --build
+docker compose exec alerto node servidor/ejemplos.ts   # opcional: avisos inventados
 ```
 
-`npm test` corre las pruebas de las reglas, y `npm run build` deja la página lista en `dist/`.
+Queda en <http://localhost:3002>. Lo denunciado se revisa en <http://localhost:3002/#moderar> con esa clave.
 
-Está hecho con React, TypeScript, Vite y Leaflet. El mapa es de [OpenStreetMap](https://www.openstreetmap.org/copyright).
+Para cambiar el código, con Node.js 24:
+
+```bash
+npm install
+docker compose up -d base   # solo PostgreSQL
+npm run servidor            # en una terminal
+npm run dev                 # en otra
+```
+
+`npm run demo` abre la demostración, sin servidor ni base de datos. `npm test` corre las pruebas; con `BASE_PRUEBAS=postgres://…` también corren en PostgreSQL.
+
+## Compilar la app
+
+Hace falta Java 21 y el SDK de Android.
+
+```bash
+npm run android:demo                                      # la demostración
+VITE_SERVIDOR=https://tu-servidor.com npm run android     # conectada a tu servidor
+cd android && ./gradlew :app:assembleDebug
+```
+
+El archivo queda en `android/app/build/outputs/apk/debug/app-debug.apk`.
+
+Para probarla con el servidor de tu computadora, compila con `VITE_SERVIDOR=http://localhost:3002` y, con el teléfono conectado, corre `adb reverse tcp:3002 tcp:3002`.
 
 ## Historia
 
-Alerto nació de [Husmow](https://github.com/cesarveraa/husmow), nuestra página para encontrar mascotas perdidas. Un docente la vio y propuso llevarla a una incubadora de ideas de la universidad; ahí la idea creció, de avisar por una mascota a avisar por todo lo que pasa en el barrio. Después hubo una app móvil, en 2024, que usaba datos de la NASA para estimar el riesgo de sequías, inundaciones e incendios.
+Alerto nació de [Husmow](https://github.com/cesarveraa/husmow), nuestra red para encontrar mascotas perdidas. Un docente la vio y propuso llevarla a una incubadora de ideas de la universidad; ahí la idea creció, de avisar por una mascota a avisar por todo lo que pasa en el barrio. Después hubo una app móvil, en 2024, que usaba datos de la NASA para estimar el riesgo de sequías, inundaciones e incendios.
 
 Esta versión vuelve a la idea de los avisos entre vecinos. El código es nuevo.
 
 ## Límites
 
-- Es una demostración sin servidor: lo que publiques queda en tu navegador y nadie más lo ve.
-- No envía notificaciones ni está conectada con la policía, los bomberos ni la alcaldía.
-- No hay moderación. Haría falta antes de usarla con gente.
-- Se probó en Chrome, en tamaño de escritorio y de celular.
+- No hay un servidor público: la app y la página de demostración guardan todo en tu aparato.
+- Con la app cerrada, Android revisa la zona cada quince minutos o más, según el ahorro de batería. No sirve para enterarse al instante.
+- La clave es de cada teléfono: si borras la app, ya no puedes cerrar tus avisos anteriores.
+- Solo cubre La Paz y El Alto, y no está conectada con la policía, los bomberos ni la alcaldía.
+- Se probó en un emulador con Android 14 y en Chrome. Falta probarla en teléfonos reales y en iPhone.
 
 ## Equipo
 

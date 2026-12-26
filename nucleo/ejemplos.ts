@@ -1,4 +1,5 @@
-import type { Reporte, Tipo } from './tipos';
+import { vacio, type Datos } from './almacen.ts';
+import type { Tipo } from './tipos.ts';
 
 type Fila = [id: string, tipo: Tipo, lat: number, lng: number, lugar: string, texto: string, creado: number, visto: number, sigue: number, termino: number];
 
@@ -16,6 +17,18 @@ const FILAS: Fila[] = [
   ['choque-viejo', 'choque', -16.4931, -68.1299, 'Centro', 'Un minibús y un taxi. Ya movieron los autos.', 150, 100, 4, 6],
 ];
 
-export const crearEjemplos = (ahora: number): Reporte[] => FILAS.map(([id, tipo, lat, lng, lugar, texto, creado, visto, sigue, termino]) => ({
-  id, tipo, punto: { lat, lng }, lugar, texto, creado: ahora - creado * 60_000, visto: ahora - visto * 60_000, sigue, termino,
-}));
+/** Los avisos de ejemplo con sus vecinos y sus votos, listos para una base vacía. */
+export function crearEjemplos(ahora: number): Datos {
+  const hace = (min: number) => ahora - min * 60_000;
+  const d = vacio();
+  // El vecino 0 escribe los avisos; los demás votan.
+  for (let i = 0; i <= 20; i++) d.vecinos.push({ id: `ejemplo-${i}`, huella: `ejemplo-${i}`, creado: hace(9000), bloqueado: false });
+  for (const [id, tipo, lat, lng, lugar, texto, creado, visto, sigue, termino] of FILAS) {
+    d.avisos.push({ id, vecino: 'ejemplo-0', tipo, punto: { lat, lng }, lugar, texto, creado: hace(creado), cerrado: false, oculto: false, revisado: false });
+    for (let i = 1; i <= sigue + termino; i++) {
+      // El último «sigue» es el que se vio más tarde.
+      d.votos.push({ aviso: id, vecino: `ejemplo-${i}`, voto: i <= sigue ? 'sigue' : 'termino', momento: hace(i <= sigue ? visto + (sigue - i) : visto) });
+    }
+  }
+  return d;
+}

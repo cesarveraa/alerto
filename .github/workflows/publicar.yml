@@ -9,21 +9,61 @@ permissions:
 jobs:
   probar:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: pruebas
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 3s --health-retries 20
+    env:
+      BASE_PRUEBAS: postgres://postgres:pruebas@127.0.0.1:5432/postgres
+      BASE_URL: postgres://postgres:pruebas@127.0.0.1:5432/postgres
+      CLAVE_MODERACION: solo-para-pruebas
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm test
+      - name: Pruebas en memoria y en PostgreSQL
+        run: npm test
       - run: npm run build
+      - name: Dos vecinos en el navegador
+        run: |
+          npm start &
+          curl --retry 20 --retry-connrefused --retry-delay 1 -sf http://localhost:3002/salud
+          npm run ejemplos
+          npm run test:navegador
+
+  app:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - run: npm ci
+      - name: App de demostración
+        run: |
+          npm run android:demo
+          cd android && ./gradlew --console=plain :app:assembleDebug
+      - name: La página de demostración, con la app para descargar
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk dist/alerto.apk
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
+
   publicar:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    needs: probar
+    needs: [probar, app]
     runs-on: ubuntu-latest
     permissions:
       pages: write

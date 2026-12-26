@@ -1,0 +1,37 @@
+# Todo Alerto: la página, el servidor y la base de datos.
+services:
+  alerto:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      base:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${PUERTO_LOCAL:-3002}:3002"
+    environment:
+      BASE_URL: postgres://alerto:alerto@base:5432/alerto
+      # Para revisar lo denunciado en /#moderar. Vacía, la moderación queda apagada.
+      CLAVE_MODERACION: ${CLAVE_MODERACION:-}
+      # Detrás de un dominio con HTTPS: HTTPS=1 e INTERMEDIOS=1.
+      HTTPS: ${HTTPS:-0}
+      INTERMEDIOS: ${INTERMEDIOS:-0}
+
+  # Solo se llega a la base desde esta computadora.
+  base:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${PUERTO_BASE:-5433}:5432"
+    environment:
+      POSTGRES_USER: alerto
+      POSTGRES_PASSWORD: alerto
+    volumes:
+      - datos:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U alerto"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  datos:

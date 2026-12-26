@@ -1,120 +1,165 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Mapa } from './componentes/Mapa';
-import { Senal } from './componentes/Senal';
-import { borrar, cambiarZona, reportar, useDatos, votar } from './datos/almacen';
-import { VECINOS, buscarIgual, enMetros, estadoDe, haceCuanto, metros, ordenar } from './datos/reglas';
-import { NIVELES, TIPOS, type Nivel, type Punto, type Reporte, type Tipo } from './datos/tipos';
+import { useEffect, useRef, useState } from 'react';
+import { buscarIgual, dentroDe, enMetros, estadoDe, haceCuanto, ordenar, VECINOS } from '../nucleo/reglas.ts';
+import { NIVELES, TIPOS, type Nivel, type Punto, type Tipo } from '../nucleo/tipos.ts';
+import { Avisar, ElegirTipo, UsarUbicacion } from './componentes/Avisar.tsx';
+import { Grupo, Volver } from './componentes/comunes.tsx';
+import { Detalle } from './componentes/Detalle.tsx';
+import { Mapa } from './componentes/Mapa.tsx';
+import { Moderar } from './componentes/Moderar.tsx';
+import { useHoja } from './componentes/useHoja.ts';
+import { buscarPorNumero, cambiarZona, empezar, useEstado } from './datos/avisos.ts';
+import { DEMO } from './datos/pedir.ts';
+import { alTocarNotificacion, alVolverAtras, PUEDE_NOTIFICAR, pedirNotificaciones } from './datos/telefono.ts';
 
-type Vista = { en: 'lista' } | { en: 'aviso'; id: string } | { en: 'reportar'; tipo?: Tipo } | { en: 'zona' } | { en: 'acerca' };
+type Vista = { en: 'lista' } | { en: 'aviso'; id: string } | { en: 'avisar'; tipo?: Tipo } | { en: 'zona' } | { en: 'acerca' } | { en: 'moderar' };
+const LISTA: Vista = { en: 'lista' };
 const CENTRO: Punto = { lat: -16.5045, lng: -68.1295 };
 const RADIOS = [300, 600, 1200];
-const ESTADOS = { nuevo: 'Sin confirmar', confirmado: 'Confirmado', terminado: 'Ya terminó' };
 
 export function App() {
-  const { reportes, votos, zona } = useDatos();
-  const [vista, setVista] = useState<Vista>({ en: 'lista' });
+  const { avisos, zona, al, sinRed } = useEstado();
+  const [vista, setVista] = useState<Vista>(location.hash === '#moderar' ? { en: 'moderar' } : LISTA);
   const [nivel, setNivel] = useState<Nivel | ''>('');
   const [terminados, setTerminados] = useState(false);
   const [marca, setMarca] = useState<Punto>(CENTRO);
-  const [aviso, setAviso] = useState('');
+  const [mensaje, setMensaje] = useState<{ texto: string; ver?: string }>();
   const [ahora, setAhora] = useState(Date.now);
   const emergencia = useRef<HTMLDialogElement>(null);
   const centroVisto = useRef<Punto>(CENTRO);
   const panel = useRef<HTMLElement>(null);
+  const cuerpo = useRef<HTMLDivElement>(null);
+  const { alto, setAlto, agarre } = useHoja(panel);
 
-  useEffect(() => { const t = setInterval(() => setAhora(Date.now()), 30_000); return () => clearInterval(t); }, []);
-
-  function ir(v: Vista, mensaje = '') {
+  function ir(v: Vista, texto = '') {
     setVista(v);
-    setAviso(mensaje);
+    setMensaje(texto ? { texto } : undefined);
     setAhora(Date.now());
     if (v.en === 'zona') setMarca(zona?.centro ?? CENTRO);
-    requestAnimationFrame(() => { panel.current?.scrollTo(0, 0); if (v.en !== 'lista') panel.current?.querySelector<HTMLElement>('h2')?.focus(); });
+    // Para marcar un lugar hace falta ver el mapa; para elegir el tipo o leer, no tanto.
+    setAlto((v.en === 'avisar' && !v.tipo) || v.en === 'acerca' || v.en === 'moderar' ? 'alto' : 'medio');
+    requestAnimationFrame(() => { cuerpo.current?.scrollTo(0, 0); if (v.en !== 'lista') cuerpo.current?.querySelector<HTMLElement>('h2')?.focus(); });
   }
 
-  const elegido = vista.en === 'aviso' ? reportes.find((r) => r.id === vista.id) : undefined;
-  const lista = ordenar(reportes, zona).filter((r) => (!nivel || TIPOS[r.tipo].nivel === nivel) && (terminados || estadoDe(r, ahora) !== 'terminado'));
-  const enZona = zona ? lista.filter((r) => metros(r.punto, zona.centro) <= zona.radio) : [];
-  const resto = lista.filter((r) => !enZona.includes(r));
-  const marcando = vista.en === 'reportar' || vista.en === 'zona';
+  /** Un paso atrás. Devuelve `false` si ya no hay a dónde volver. */
+  function atras(): boolean {
+    const dialogo = document.querySelector('dialog[open]');
+    if (dialogo) { (dialogo as HTMLDialogElement).close(); return true; }
+    if (vista.en === 'avisar' && vista.tipo) { ir({ en: 'avisar' }); return true; }
+    if (vista.en !== 'lista') { ir(LISTA); return true; }
+    if (alto === 'alto') { setAlto('medio'); return true; }
+    return false;
+  }
+
+  const acciones = useRef({ ir, atras });
+  useEffect(() => { acciones.current = { ir, atras }; });
+  useEffect(() => {
+    empezar((a) => { setAhora(Date.now()); setMensaje({ texto: `Nuevo en tu zona: ${TIPOS[a.tipo].nombre.toLowerCase()}${a.lugar && `, ${a.lugar}`}.`, ver: a.id }); });
+    alTocarNotificacion(async (n) => { const a = await buscarPorNumero(n); if (a) acciones.current.ir({ en: 'aviso', id: a.id }); });
+    const reloj = setInterval(() => setAhora(Date.now()), 30_000);
+    const soltar = alVolverAtras(() => acciones.current.atras());
+    return () => { clearInterval(reloj); soltar(); };
+  }, []);
+
+  const elegido = vista.en === 'aviso' ? avisos.find((a) => a.id === vista.id) : undefined;
+  const lista = ordenar(avisos, zona).filter((a) => (!nivel || TIPOS[a.tipo].nivel === nivel) && (terminados || estadoDe(a, ahora) !== 'terminado'));
+  const enZona = zona ? lista.filter((a) => dentroDe(a.punto, zona)) : [];
+  const resto = lista.filter((a) => !enZona.includes(a));
+  const marcando = vista.en === 'zona' || (vista.en === 'avisar' && Boolean(vista.tipo));
   const enMapa = elegido && !lista.includes(elegido) ? [...lista, elegido] : lista;
+  const ver = (id: string) => ir({ en: 'aviso', id });
 
   function marcar(p: Punto) {
-    if (!marcando) return;
     setMarca(p);
     if (vista.en === 'zona') cambiarZona({ centro: p, radio: zona?.radio ?? 600 });
+  }
+
+  async function usarZona() {
+    cambiarZona({ centro: marca, radio: zona?.radio ?? 600 });
+    const avisan = await pedirNotificaciones().catch(() => false);
+    ir(LISTA, avisan ? 'Listo. Te avisamos cuando pase algo en tu zona.' : 'Listo. Lo de tu zona sale primero.');
   }
 
   return (
     <div className="app">
       <header>
-        <h1><button type="button" onClick={() => ir({ en: 'lista' })}><img src="./icono.svg" alt="" width="40" height="40" />Alerto</button></h1>
+        <h1><button type="button" onClick={() => ir(LISTA)}><img src="./icono.svg" alt="" width="40" height="40" />Alerto</button></h1>
         <button type="button" className="boton emergencia" onClick={() => emergencia.current?.showModal()}>Emergencia</button>
       </header>
 
       <main>
         <Mapa
-          reportes={enMapa} ahora={ahora} elegido={elegido?.id} zona={vista.en === 'zona' ? { centro: marca, radio: zona?.radio ?? 600 } : zona} marca={marcando ? marca : undefined}
-          centro={centroVisto} alMarcar={marcar}
-          alElegir={(r) => { if (marcando) marcar(r.punto); else ir({ en: 'aviso', id: r.id }); }}
+          avisos={enMapa} ahora={ahora} elegido={elegido?.id} zona={vista.en === 'zona' ? { centro: marca, radio: zona?.radio ?? 600 } : zona} marca={marcando ? marca : undefined}
+          centro={centroVisto} panel={panel} alMarcar={(p) => { if (marcando) marcar(p); }}
+          alElegir={(a) => { if (marcando) marcar(a.punto); else ver(a.id); }}
         />
 
-        <section className="panel" ref={panel} aria-label="Avisos">
-          {aviso && <p className="mensaje" role="status">{aviso}</p>}
+        <section className={`panel ${alto}`} ref={panel} aria-label="Avisos">
+          <button type="button" className="agarre" aria-label={alto === 'alto' ? 'Achicar el panel' : 'Agrandar el panel'} {...agarre} />
+          <div className="cuerpo" ref={cuerpo}>
+            {mensaje && <p className="mensaje" role="status">{mensaje.texto}{mensaje.ver && <button type="button" className="enlace" onClick={() => ver(mensaje.ver!)}>Ver</button>}</p>}
+            {sinRed && <p className="mensaje oscuro" role="status">Sin conexión.{al ? ` Estos avisos llegaron ${haceCuanto(al, ahora)}.` : ' Los avisos aparecen cuando vuelva.'}</p>}
 
-          {vista.en === 'lista' && (
-            <>
-              <button type="button" className="boton amarillo ancho" onClick={() => { setMarca(centroVisto.current); ir({ en: 'reportar' }); }}>Avisar algo</button>
-              <fieldset className="filtros"><legend>Ver</legend>
-                {([['', 'Todo'], ...Object.entries(NIVELES)] as [Nivel | '', string][]).map(([v, t]) => (
-                  <label key={v}><input type="radio" name="nivel" checked={nivel === v} onChange={() => setNivel(v)} /><span>{t}</span></label>
-                ))}
-              </fieldset>
-              {zona ? (
-                <Grupo titulo={`En tu zona, a ${enMetros(zona.radio)} a la redonda`} vacio="Todo tranquilo por aquí." reportes={enZona} ahora={ahora} alElegir={(id) => ir({ en: 'aviso', id })} centro={zona.centro} />
-              ) : null}
-              <button type="button" className="boton borde ancho" onClick={() => { if (!zona) cambiarZona({ centro: CENTRO, radio: 600 }); ir({ en: 'zona' }); }}>{zona ? 'Cambiar mi zona' : 'Marcar mi zona'}</button>
-              <Grupo titulo={zona ? 'En el resto de la ciudad' : 'En la ciudad'} vacio="No hay avisos de este tipo." reportes={resto} ahora={ahora} alElegir={(id) => ir({ en: 'aviso', id })} centro={zona?.centro} />
-              <label className="casilla"><input type="checkbox" checked={terminados} onChange={(e) => setTerminados(e.target.checked)} />Mostrar también lo que ya terminó</label>
-              <button type="button" className="enlace" onClick={() => ir({ en: 'acerca' })}>Cómo funciona Alerto</button>
-            </>
-          )}
+            {vista.en === 'lista' && (
+              <>
+                <button type="button" className="boton amarillo ancho" onClick={() => { setMarca(centroVisto.current); ir({ en: 'avisar' }); }}>Avisar algo</button>
+                <fieldset className="filtros"><legend className="oculto">Ver</legend>
+                  {([['', 'Todo'], ...Object.entries(NIVELES)] as [Nivel | '', string][]).map(([v, t]) => (
+                    <label key={v}><input type="radio" name="nivel" checked={nivel === v} onChange={() => setNivel(v)} /><span>{t}</span></label>
+                  ))}
+                </fieldset>
+                {!al && !sinRed ? <p className="nota" role="status">Buscando avisos…</p> : (
+                  <>
+                    {zona && <Grupo titulo={`En tu zona, a ${enMetros(zona.radio)} a la redonda`} vacio="Todo tranquilo por aquí." avisos={enZona} ahora={ahora} alElegir={ver} centro={zona.centro} />}
+                    <button type="button" className="boton borde ancho" onClick={() => ir({ en: 'zona' })}>{zona ? 'Cambiar mi zona' : 'Marcar mi zona'}</button>
+                    <Grupo titulo={zona ? 'En el resto de la ciudad' : 'En la ciudad'} vacio="No hay avisos de este tipo." avisos={resto} ahora={ahora} alElegir={ver} centro={zona?.centro} />
+                  </>
+                )}
+                <label className="casilla"><input type="checkbox" checked={terminados} onChange={(e) => setTerminados(e.target.checked)} />Mostrar también lo que ya terminó</label>
+                <button type="button" className="enlace" onClick={() => ir({ en: 'acerca' })}>Cómo funciona Alerto</button>
+                {DEMO && <p className="nota">Demostración con avisos inventados.</p>}
+              </>
+            )}
 
-          {vista.en === 'aviso' && (elegido
-            ? <Detalle reporte={elegido} ahora={ahora} voto={votos[elegido.id]?.voto} centro={zona?.centro} alVolver={() => ir({ en: 'lista' })} alBorrar={() => { borrar(elegido.id); ir({ en: 'lista' }, 'Borraste tu aviso.'); }} />
-            : <><h2 tabIndex={-1}>Este aviso ya no está</h2><Volver alVolver={() => ir({ en: 'lista' })} /></>)}
+            {vista.en === 'aviso' && (elegido
+              ? <Detalle key={elegido.id} aviso={elegido} ahora={ahora} centro={zona?.centro} alVolver={(texto) => ir(LISTA, texto)} />
+              : <><h2 tabIndex={-1}>Este aviso ya no está</h2><Volver alVolver={() => ir(LISTA)} /></>)}
 
-          {vista.en === 'reportar' && (
-            <Reportar tipo={vista.tipo} punto={marca} igual={vista.tipo && buscarIgual(vista.tipo, marca, reportes, ahora)} ahora={ahora}
-              alTipo={(tipo) => ir({ en: 'reportar', tipo })} alVolver={() => ir(vista.tipo ? { en: 'reportar' } : { en: 'lista' })} alVer={(id) => ir({ en: 'aviso', id })}
-              alEnviar={(texto) => { const id = reportar({ tipo: vista.tipo!, punto: marca, texto }); setNivel(''); ir({ en: 'aviso', id }, `Listo. Cuando ${VECINOS} vecinos lo confirmen, tu aviso quedará confirmado.`); }} />
-          )}
+            {vista.en === 'avisar' && (vista.tipo
+              ? <Avisar tipo={vista.tipo} punto={marca} igual={buscarIgual(vista.tipo, marca, avisos, ahora)} ahora={ahora} alMarcar={setMarca} alEscribir={() => setAlto('alto')}
+                  alVolver={() => ir({ en: 'avisar' })} alVer={(id, texto) => { setNivel(''); ir({ en: 'aviso', id }, texto); }} />
+              : <ElegirTipo alElegir={(tipo) => ir({ en: 'avisar', tipo })} alVolver={() => ir(LISTA)} />)}
 
-          {vista.en === 'zona' && zona && (
-            <>
-              <h2 tabIndex={-1}>Tu zona</h2>
-              <p>Toca el mapa donde quieras el centro. Puede ser una esquina cercana, no hace falta marcar tu casa.</p>
-              <fieldset className="filtros"><legend>Qué tan lejos</legend>
-                {RADIOS.map((r) => <label key={r}><input type="radio" name="radio" checked={zona.radio === r} onChange={() => cambiarZona({ centro: marca, radio: r })} /><span>{enMetros(r)}</span></label>)}
-              </fieldset>
-              <button type="button" className="boton ancho" onClick={() => { cambiarZona({ ...zona, centro: marca }); ir({ en: 'lista' }); }}>Usar esta zona</button>
-              <button type="button" className="boton borde ancho" onClick={() => { cambiarZona(); ir({ en: 'lista' }); }}>Quitar mi zona</button>
-            </>
-          )}
+            {vista.en === 'zona' && (
+              <>
+                <h2 tabIndex={-1}>Tu zona</h2>
+                <p>Toca el mapa donde quieras el centro. Puede ser una esquina cercana, no hace falta marcar tu casa. Tu zona no sale de este aparato.</p>
+                <UsarUbicacion alUbicar={marcar} />
+                <fieldset className="filtros"><legend>Qué tan lejos</legend>
+                  {RADIOS.map((r) => <label key={r}><input type="radio" name="radio" checked={(zona?.radio ?? 600) === r} onChange={() => cambiarZona({ centro: marca, radio: r })} /><span>{enMetros(r)}</span></label>)}
+                </fieldset>
+                <button type="button" className="boton ancho" onClick={usarZona}>Usar esta zona</button>
+                {zona ? <button type="button" className="boton borde ancho" onClick={() => { cambiarZona(); ir(LISTA); }}>Quitar mi zona</button> : <Volver alVolver={() => ir(LISTA)} />}
+              </>
+            )}
 
-          {vista.en === 'acerca' && (
-            <>
-              <h2 tabIndex={-1}>Cómo funciona</h2>
-              <p>Alguien ve algo y lo marca en el mapa. Los vecinos dicen si sigue o si ya terminó.</p>
-              <h3>Cuándo se confirma</h3><p>Con {VECINOS} vecinos que digan «sigue». Hasta entonces dice «sin confirmar»: tómalo con cuidado.</p>
-              <h3>Cuándo desaparece</h3><p>Cuando la mayoría dice que terminó, o cuando pasa su tiempo sin que nadie lo confirme: un choque dura 3 horas y una calle dañada, 3 días.</p>
-              <h3>Qué escribir</h3><p>Qué pasa, dónde y por dónde pasar. No publiques nombres, placas ni señas de personas: un error puede dañar a alguien.</p>
-              <h3>Esta es una demostración</h3><p>Los avisos son inventados y lo que publiques queda solo en este navegador. No reemplaza una llamada de emergencia.</p>
-              <h3>Quiénes la hicieron</h3><p>Cesar Vera y Christian Mendoza. La idea salió de <a href="https://cesarveraa.github.io/husmow/">Husmow</a>, una página para encontrar mascotas perdidas.</p>
-              <Volver alVolver={() => ir({ en: 'lista' })} />
-            </>
-          )}
-          <p className="nota">Demostración con avisos inventados.</p>
+            {vista.en === 'moderar' && <Moderar ahora={ahora} alVolver={() => { location.hash = ''; ir(LISTA); }} />}
+
+            {vista.en === 'acerca' && (
+              <>
+                <h2 tabIndex={-1}>Cómo funciona</h2>
+                <p>Alguien ve algo y lo marca en el mapa. Los vecinos dicen si sigue o si ya terminó.</p>
+                <h3>Cuándo se confirma</h3><p>Con {VECINOS} vecinos que digan «sigue». Hasta entonces dice «sin confirmar»: tómalo con cuidado.</p>
+                <h3>Cuándo desaparece</h3><p>Cuando la mayoría dice que terminó, cuando lo cierra quien avisó, o cuando pasa su tiempo sin que nadie lo confirme: un choque dura 3 horas y una calle dañada, 3 días.</p>
+                <h3>Qué escribir</h3><p>Qué pasa, dónde y por dónde pasar. No publiques nombres, placas ni señas de personas: un error puede dañar a alguien. Si ves un aviso así, denúncialo.</p>
+                <h3>Qué sabemos de ti</h3><p>Nada con tu nombre. No pedimos cuenta, correo ni teléfono. Tu zona se queda en este aparato.</p>
+                {PUEDE_NOTIFICAR && <><h3>Notificaciones</h3><p>Con la app cerrada, el teléfono revisa tu zona cada quince minutos o más, según su ahorro de batería.</p></>}
+                {DEMO && <><h3>Esta es una demostración</h3><p>Los avisos son inventados y lo que publiques queda solo en este aparato.</p></>}
+                <p>Alerto no reemplaza una llamada de emergencia.</p>
+                <h3>Quiénes la hicieron</h3><p>Cesar Vera y Christian Mendoza. La idea salió de <a href="https://cesarveraa.github.io/husmow/">Husmow</a>, una red para encontrar mascotas perdidas.</p>
+                <Volver alVolver={() => ir(LISTA)} />
+              </>
+            )}
+          </div>
         </section>
       </main>
 
@@ -127,96 +172,5 @@ export function App() {
         <form method="dialog"><button className="boton borde ancho">Cerrar</button></form>
       </dialog>
     </div>
-  );
-}
-
-const Volver = ({ alVolver }: { alVolver: () => void }) => <button type="button" className="boton borde" onClick={alVolver}>Volver</button>;
-
-function Grupo({ titulo, vacio, reportes, ahora, alElegir, centro }: { titulo: string; vacio: string; reportes: Reporte[]; ahora: number; alElegir: (id: string) => void; centro?: Punto }) {
-  return (
-    <div className="grupo">
-      <h2>{titulo}</h2>
-      {reportes.length === 0 ? <p>{vacio}</p> : (
-        <ul>
-          {reportes.map((r) => (
-            <li key={r.id}>
-              <button type="button" className={`fila ${estadoDe(r, ahora)}`} onClick={() => alElegir(r.id)}>
-                <Senal tipo={r.tipo} />
-                <span>
-                  <strong>{TIPOS[r.tipo].nombre}{r.lugar && `, ${r.lugar}`}</strong>
-                  <span>{r.texto}</span>
-                  <small>{ESTADOS[estadoDe(r, ahora)]}, visto {haceCuanto(r.visto, ahora)}{centro && `, a ${enMetros(metros(r.punto, centro))}`}</small>
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
-
-function Detalle({ reporte: r, ahora, voto, centro, alVolver, alBorrar }: { reporte: Reporte; ahora: number; voto?: string; centro?: Punto; alVolver: () => void; alBorrar: () => void }) {
-  const estado = estadoDe(r, ahora);
-  const total = r.sigue + r.termino;
-  return (
-    <article className="detalle">
-      <div className={`letrero ${TIPOS[r.tipo].nivel}`}>
-        <Senal tipo={r.tipo} tamano={84} />
-        <div><h2 tabIndex={-1}>{TIPOS[r.tipo].nombre}</h2><p>{r.lugar || 'Lugar marcado en el mapa'}{centro && `, a ${enMetros(metros(r.punto, centro))} de tu zona`}</p></div>
-      </div>
-      <p className="texto">{r.texto}</p>
-      <p><strong>{ESTADOS[estado]}.</strong> Avisado {haceCuanto(r.creado, ahora)}, visto por última vez {haceCuanto(r.visto, ahora)}.</p>
-      {total > 0 && (
-        <div className="balanza" role="img" aria-label={`${r.sigue} dicen que sigue y ${r.termino} que ya terminó`}>
-          <span style={{ flexGrow: r.sigue }} className="si" /><span style={{ flexGrow: r.termino }} className="no" />
-        </div>
-      )}
-      <div className="votos">
-        <button type="button" className="boton" aria-pressed={voto === 'sigue'} onClick={() => votar(r.id, 'sigue')}>Sigue <b>{r.sigue}</b></button>
-        <button type="button" className="boton borde" aria-pressed={voto === 'termino'} onClick={() => votar(r.id, 'termino')}>Ya terminó <b>{r.termino}</b></button>
-      </div>
-      <p className="nota">{voto ? 'Gracias. Toca otra vez para quitar tu respuesta.' : 'Responde solo si lo estás viendo.'}</p>
-      <div className="acciones"><Volver alVolver={alVolver} />{r.propio && <button type="button" className="boton borde" onClick={alBorrar}>Borrar mi aviso</button>}</div>
-    </article>
-  );
-}
-
-interface ReportarProps { tipo?: Tipo; punto: Punto; igual?: Reporte; ahora: number; alTipo: (t: Tipo) => void; alVolver: () => void; alVer: (id: string) => void; alEnviar: (texto: string) => void }
-
-function Reportar({ tipo, igual, ahora, alTipo, alVolver, alVer, alEnviar }: ReportarProps) {
-  if (!tipo) {
-    return (
-      <>
-        <h2 tabIndex={-1}>¿Qué está pasando?</h2>
-        <p>Si hay alguien en peligro, llama primero.</p>
-        <ul className="tipos">
-          {(Object.keys(TIPOS) as Tipo[]).map((t) => <li key={t}><button type="button" onClick={() => alTipo(t)}><Senal tipo={t} tamano={64} />{TIPOS[t].nombre}</button></li>)}
-        </ul>
-        <Volver alVolver={alVolver} />
-      </>
-    );
-  }
-  const enviar = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const texto = String(new FormData(e.currentTarget).get('texto')).trim();
-    if (texto) alEnviar(texto);
-  };
-  return (
-    <>
-      <div className={`letrero ${TIPOS[tipo].nivel}`}><Senal tipo={tipo} tamano={84} /><div><h2 tabIndex={-1}>{TIPOS[tipo].nombre}</h2><p>Toca el mapa para marcar dónde es.</p></div></div>
-      {igual && (
-        <div className="igual" role="status">
-          <p><strong>Ya avisaron algo así muy cerca, {haceCuanto(igual.creado, ahora)}.</strong> «{igual.texto}»</p>
-          <button type="button" className="boton amarillo" onClick={() => { votar(igual.id, 'sigue'); alVer(igual.id); }}>Es lo mismo, sigue</button>
-        </div>
-      )}
-      <form onSubmit={enviar}>
-        <label>{TIPOS[tipo].pregunta}<textarea name="texto" required rows={3} maxLength={200} /></label>
-        <p className="nota">No pongas nombres, placas ni señas de personas.</p>
-        <button className="boton ancho">{igual ? 'Es otra cosa, avisar' : 'Avisar a los vecinos'}</button>
-      </form>
-      <Volver alVolver={alVolver} />
-    </>
   );
 }

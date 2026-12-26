@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { crearEjemplos } from './ejemplos';
-import { buscarIgual, enMetros, estadoDe, haceCuanto, metros, ordenar } from './reglas';
-import type { Reporte } from './tipos';
+import { enMemoria } from '../nucleo/almacen.ts';
+import { crearEjemplos } from '../nucleo/ejemplos.ts';
+import { barrioDe, buscarIgual, enLaCiudad, enMetros, estadoDe, haceCuanto, metros, ordenar, seMuestra } from '../nucleo/reglas.ts';
+import type { Aviso } from '../nucleo/tipos.ts';
 
 const AHORA = Date.UTC(2026, 11, 25, 18), HORA = 3_600_000;
-const base: Reporte = { id: 'a', tipo: 'choque', punto: { lat: -16.5, lng: -68.13 }, lugar: '', texto: '', creado: AHORA, visto: AHORA, sigue: 0, termino: 0 };
-const con = (c: Partial<Reporte>): Reporte => ({ ...base, ...c });
-const estado = (c: Partial<Reporte>) => estadoDe(con(c), AHORA);
+const base: Aviso = { id: 'a', tipo: 'choque', punto: { lat: -16.5, lng: -68.13 }, lugar: '', texto: '', creado: AHORA, visto: AHORA, sigue: 0, termino: 0, cerrado: false };
+const con = (c: Partial<Aviso>): Aviso => ({ ...base, ...c });
+const estado = (c: Partial<Aviso>) => estadoDe(con(c), AHORA);
 
 describe('estado de un aviso', () => {
   it('necesita tres vecinos para quedar confirmado', () => {
@@ -17,6 +18,9 @@ describe('estado de un aviso', () => {
     expect(estado({ sigue: 5, termino: 6 })).toBe('terminado');
     expect(estado({ sigue: 4, termino: 4 })).toBe('nuevo');
     expect(estado({ termino: 2 })).toBe('nuevo');
+  });
+  it('lo puede cerrar quien avisó', () => {
+    expect(estado({ sigue: 9, cerrado: true })).toBe('terminado');
   });
   it('vence si nadie lo confirma, según su tipo', () => {
     expect(estado({ sigue: 9, visto: AHORA - 3 * HORA })).toBe('terminado');
@@ -51,7 +55,14 @@ describe('orden, distancia y tiempo', () => {
   it('dice hace cuánto', () => {
     expect([0, 59, 60, 1439, 1500, 2900].map((m) => haceCuanto(AHORA - m * 60_000, AHORA))).toEqual(['ahora mismo', 'hace 59 min', 'hace 1 h', 'hace 23 h', 'ayer', 'hace 2 días']);
   });
-  it('los ejemplos muestran los tres estados', () => {
-    expect(new Set(crearEjemplos(AHORA).map((r) => estadoDe(r, AHORA)))).toEqual(new Set(['nuevo', 'confirmado', 'terminado']));
+  it('nombra el barrio más cercano y conoce los bordes de la ciudad', () => {
+    expect([barrioDe({ lat: -16.5115, lng: -68.129 }), barrioDe({ lat: -16.62, lng: -68.05 })]).toEqual(['Sopocachi', '']);
+    expect([enLaCiudad({ lat: -16.49, lng: -68.2 }), enLaCiudad({ lat: -17.39, lng: -66.16 })]).toEqual([true, false]);
+  });
+  it('lo que terminó se puede ver un día más', () => {
+    expect([26, 28].map((h) => seMuestra(con({ visto: AHORA - h * HORA }), AHORA))).toEqual([true, false]);
+  });
+  it('los ejemplos muestran los tres estados', async () => {
+    expect(new Set((await enMemoria(crearEjemplos(AHORA)).avisos(0)).map((r) => estadoDe(r, AHORA)))).toEqual(new Set(['nuevo', 'confirmado', 'terminado']));
   });
 });

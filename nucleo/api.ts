@@ -1,0 +1,186 @@
+import type { Almacen, Fila, Vecino } from './almacen.ts';
+import { barrioDe, enLaCiudad, estadoDe, MAS_VIEJO, seMuestra } from './reglas.ts';
+import { MOTIVOS, TIPOS, type Aviso, type AvisoMio, type Denunciado, type Motivo, type Punto, type Tipo, type Voto } from './tipos.ts';
+
+/**
+ * Las reglas de Alerto. No saben dónde corren: en el servidor usan PostgreSQL, y en la
+ * demostración corren dentro del teléfono o del navegador con los datos en memoria.
+ */
+export interface Entorno {
+  almacen: Almacen;
+  ahora(): number;
+  /** Crea una llave al azar para un teléfono nuevo. */
+  crearLlave(): string;
+  huella(llave: string): Promise<string>;
+  /** Le cuenta a todos los que tienen el mapa abierto. */
+  emitir(evento: Evento): void;
+  /** Comprueba la clave de quien modera. */
+  esModerador(clave: string | undefined): boolean;
+}
+
+export type Evento = { aviso: Aviso } | { fuera: string };
+
+export interface Pedido { metodo: string; ruta: string; cuerpo?: unknown; /** Lo que vino en `Authorization: Bearer`. */ llave?: string }
+export interface Respuesta { estado: number; datos?: unknown }
+
+export const POR_HORA = 5;
+/** Con estas denuncias un aviso se esconde hasta que alguien lo revise. */
+export const DENUNCIAS = 3;
+export const LETRAS = 200;
+
+class Falla extends Error {
+  estado: number;
+  constructor(estado: number, mensaje: string) { super(mensaje); this.estado = estado; }
+}
+
+type Cuerpo = Record<string, unknown>;
+interface Contexto extends Entorno { id: string; cuerpo: Cuerpo; llave?: string; yo: Vecino | null }
+
+const publico = ({ id, tipo, punto, lugar, texto, creado, visto, sigue, termino, cerrado }: Fila): Aviso => ({ id, tipo, punto, lugar, texto, creado, visto, sigue, termino, cerrado });
+const mio = (f: Fila, yo: Vecino | null): AvisoMio => ({ ...publico(f), propio: f.vecino === yo?.id, miVoto: f.miVoto ?? undefined });
+
+function opcion<T extends string>(v: unknown, opciones: Record<T, unknown>, mensaje: string): T {
+  if (typeof v !== 'string' || !Object.hasOwn(opciones, v)) throw new Falla(400, mensaje);
+  return v as T;
+}
+
+function leerPunto(v: unknown): Punto {
+  const { lat, lng } = (v ?? {}) as Partial<Punto>;
+  if (typeof lat !== 'number' || typeof lng !== 'number' || !Number.isFinite(lat) || !Number.isFinite(lng)) throw new Falla(400, 'Marca el lugar en el mapa.');
+  if (!enLaCiudad({ lat, lng })) throw new Falla(400, 'Por ahora Alerto solo cubre La Paz y El Alto.');
+  // Unos diez metros: alcanza para llegar y no dice en qué puerta estaba quien avisó.
+  const cerca = (n: number) => Math.round(n * 1e4) / 1e4;
+  return { lat: cerca(lat), lng: cerca(lng) };
+}
+
+function vecino({ yo }: Contexto): Vecino {
+  if (!yo) throw new Falla(401, 'No reconocemos este teléfono. Cierra Alerto y vuelve a abrirlo.');
+  if (yo.bloqueado) throw new Falla(403, 'Este teléfono ya no puede participar porque se borraron avisos suyos.');
+  return yo;
+}
+
+async function elAviso({ almacen, id, yo }: Contexto): Promise<Fila> {
+  const a = await almacen.aviso(id, yo?.id);
+  if (!a || a.oculto) throw new Falla(404, 'Este aviso ya no está.');
+  return a;
+}
+
+async function elMio(c: Contexto) {
+  const yo = vecino(c);
+  const a = await elAviso(c);
+  if (a.vecino !== yo.id) throw new Falla(403, 'Solo puede hacerlo quien avisó.');
+  return a;
+}
+
+function moderador({ esModerador, llave }: Contexto) {
+  if (!esModerador(llave)) throw new Falla(401, 'Esa clave no es.');
+}
+
+/** Cómo quedó un aviso después de un cambio: a todos y a quien lo cambió. */
+async function contar(c: Contexto, id: string): Promise<AvisoMio> {
+  const a = (await c.almacen.aviso(id, c.yo?.id))!;
+  c.emitir({ aviso: publico(a) });
+  return mio(a, c.yo);
+}
+
+const RUTAS: Record<string, (c: Contexto) => Promise<unknown>> = {
+  /** Un teléfono nuevo pide su llave. No se pregunta nombre, correo ni número. */
+  async 'POST /vecinos'({ almacen, ahora, crearLlave, huella }) {
+    const llave = crearLlave();
+    await almacen.crearVecino({ id: crypto.randomUUID(), huella: await huella(llave), creado: ahora(), bloqueado: false });
+    return { llave };
+  },
+
+  async 'GET /avisos'({ almacen, ahora, yo }) {
+    const t = ahora();
+    const lista = await almacen.avisos(t - MAS_VIEJO, yo?.id);
+    return { ahora: t, reconocido: Boolean(yo), avisos: lista.filter((a) => !a.oculto && seMuestra(a, t)).map((a) => mio(a, yo)) };
+  },
+
+  async 'POST /avisos'(c) {
+    const { almacen, ahora, cuerpo } = c;
+    const yo = vecino(c);
+    const tipo = opcion<Tipo>(cuerpo.tipo, TIPOS, 'Elige qué está pasando.');
+    const punto = leerPunto(cuerpo.punto);
+    const texto = typeof cuerpo.texto === 'string' ? cuerpo.texto.trim() : '';
+    if (!texto || texto.length > LETRAS) throw new Falla(400, `Cuenta qué pasa, en ${LETRAS} letras o menos.`);
+    const creado = ahora();
+    if (await almacen.contar(yo.id, creado - 3_600_000) >= POR_HORA) throw new Falla(429, `Son hasta ${POR_HORA} avisos por hora. Prueba más tarde.`);
+    const id = crypto.randomUUID();
+    await almacen.crear({ id, vecino: yo.id, tipo, punto, lugar: barrioDe(punto), texto, creado });
+    return contar(c, id);
+  },
+
+  async 'DELETE /avisos/:id'(c) {
+    const { id } = await elMio(c);
+    await c.almacen.borrar(id);
+    c.emitir({ fuera: id });
+  },
+
+  /** Quien avisó puede decir que ya terminó, sin esperar a los demás. */
+  async 'POST /avisos/:id/cerrar'(c) {
+    const { id } = await elMio(c);
+    await c.almacen.marcar(id, { cerrado: true });
+    return contar(c, id);
+  },
+
+  async 'POST /avisos/:id/voto'(c) {
+    const yo = vecino(c);
+    const a = await elAviso(c);
+    const voto = c.cuerpo.voto === null ? null : opcion<Voto>(c.cuerpo.voto, { sigue: 1, termino: 1 }, 'Di si sigue o si ya terminó.');
+    if (a.vecino === yo.id) throw new Falla(403, 'Tu aviso lo confirman los demás.');
+    // Lo que venció o cerró su autor no revive: si volvió a pasar, es otro aviso.
+    if (a.cerrado || estadoDe({ ...a, termino: 0 }, c.ahora()) === 'terminado') throw new Falla(409, 'Este aviso ya terminó. Si volvió a pasar, avisa de nuevo.');
+    await c.almacen.votar(a.id, yo.id, voto, c.ahora());
+    return contar(c, a.id);
+  },
+
+  async 'POST /avisos/:id/denuncia'(c) {
+    const yo = vecino(c);
+    const a = await elAviso(c);
+    if (a.vecino === yo.id) throw new Falla(403, 'Es tu aviso: puedes borrarlo.');
+    await c.almacen.denunciar(a.id, yo.id, opcion<Motivo>(c.cuerpo.motivo, MOTIVOS, 'Elige un motivo.'), c.ahora());
+    if ((await c.almacen.aviso(a.id))!.denuncias >= DENUNCIAS && !a.revisado) {
+      await c.almacen.marcar(a.id, { oculto: true });
+      c.emitir({ fuera: a.id });
+    }
+  },
+
+  async 'GET /moderacion'(c): Promise<Denunciado[]> {
+    moderador(c);
+    const lista = (await c.almacen.avisos(c.ahora() - MAS_VIEJO)).filter((a) => a.denuncias > 0 && !a.revisado);
+    const motivos = await c.almacen.motivos(lista.map((a) => a.id));
+    return lista.sort((a, b) => Number(b.oculto) - Number(a.oculto) || b.denuncias - a.denuncias).map((a) => ({ ...publico(a), oculto: a.oculto, motivos: motivos.get(a.id) ?? {} }));
+  },
+
+  async 'POST /moderacion/:id'(c) {
+    moderador(c);
+    const a = await c.almacen.aviso(c.id);
+    if (!a) throw new Falla(404, 'Este aviso ya no está.');
+    const accion = opcion<'dejar' | 'borrar' | 'bloquear'>(c.cuerpo.accion, { dejar: 1, borrar: 1, bloquear: 1 }, 'Elige qué hacer.');
+    if (accion === 'dejar') {
+      await c.almacen.marcar(a.id, { oculto: false, revisado: true });
+      await contar(c, a.id);
+      return;
+    }
+    if (accion === 'bloquear') await c.almacen.bloquear(a.vecino);
+    await c.almacen.borrar(a.id);
+    c.emitir({ fuera: a.id });
+  },
+};
+
+export async function atender(entorno: Entorno, { metodo, ruta, cuerpo, llave }: Pedido): Promise<Respuesta> {
+  try {
+    const [, primera = '', id = '', ...resto] = ruta.split('/');
+    const accion = `${metodo} /${[primera, id && ':id', ...resto].filter(Boolean).join('/')}`;
+    if (!Object.hasOwn(RUTAS, accion)) throw new Falla(404, 'Esa dirección no existe.');
+    const datos = await RUTAS[accion]({
+      ...entorno, id, llave, cuerpo: cuerpo && typeof cuerpo === 'object' ? cuerpo as Cuerpo : {},
+      yo: llave && primera !== 'moderacion' ? await entorno.almacen.vecinoPorHuella(await entorno.huella(llave)) : null,
+    });
+    return datos === undefined ? { estado: 204 } : { estado: 200, datos };
+  } catch (e) {
+    if (e instanceof Falla) return { estado: e.estado, datos: { error: e.message } };
+    throw e;
+  }
+}

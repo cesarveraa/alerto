@@ -1,0 +1,7 @@
+<!-- En teléfonos con un WebView viejo la página no llega detrás de las barras: arriba sigue el color del mapa y abajo el del panel. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item><color android:color="#0c0f12" /></item>
+    <item android:height="120dp" android:gravity="top|fill_horizontal">
+        <shape><solid android:color="#f2efe9" /></shape>
+    </item>
+</layer-list>

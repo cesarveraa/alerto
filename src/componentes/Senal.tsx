@@ -1,4 +1,4 @@
-import { TIPOS, type Tipo } from '../datos/tipos';
+import { TIPOS, type Tipo } from '../../nucleo/tipos.ts';
 
 /** Rombo de señal de tránsito. El color y el borde dicen el nivel. */
 export function Senal({ tipo, tamano = 48 }: { tipo: Tipo; tamano?: number }) {

@@ -3,10 +3,15 @@ export type Nivel = 'peligro' | 'cuidado' | 'servicio';
 export type Tipo = 'robo' | 'choque' | 'incendio' | 'derrumbe' | 'inundacion' | 'bloqueo' | 'calle' | 'luz' | 'agua';
 export type Estado = 'nuevo' | 'confirmado' | 'terminado';
 
-export interface Reporte {
+export type Voto = 'sigue' | 'termino';
+export type Motivo = 'persona' | 'falso' | 'ofensivo';
+
+/** Un aviso como lo ve cualquiera. Nunca dice quién lo escribió. */
+export interface Aviso {
   id: string;
   tipo: Tipo;
   punto: Punto;
+  /** El barrio más cercano. */
   lugar: string;
   texto: string;
   /** Momentos en milisegundos. `visto` es la última vez que alguien dijo que sigue. */
@@ -14,8 +19,15 @@ export interface Reporte {
   visto: number;
   sigue: number;
   termino: number;
-  propio?: boolean;
+  /** Quien avisó dijo que ya terminó. */
+  cerrado: boolean;
 }
+
+/** Lo que sabe además quien lo pide desde su propio teléfono. */
+export interface AvisoMio extends Aviso { propio: boolean; miVoto?: Voto }
+
+/** Un aviso que los vecinos denunciaron, para quien modera. */
+export interface Denunciado extends Aviso { oculto: boolean; motivos: Partial<Record<Motivo, number>> }
 
 export interface Zona { centro: Punto; radio: number }
 
@@ -34,4 +46,6 @@ export const TIPOS: Record<Tipo, Clase> = {
   agua: { nombre: 'Corte de agua', nivel: 'servicio', horas: 12, pregunta: 'Desde qué hora y si avisaron cuándo vuelve', dibujo: 'M12 3.5c3 4 5.5 6.5 5.5 10.5a5.5 5.5 0 0 1-11 0C6.5 10 9 7.5 12 3.5ZM4 4l16 16' },
 };
 
-export const NIVELES: Record<Nivel, string> = { peligro: 'Peligro', cuidado: 'Cuidado al pasar', servicio: 'Servicios' };
+export const NIVELES: Record<Nivel, string> = { peligro: 'Peligro', cuidado: 'Cuidado', servicio: 'Servicios' };
+
+export const MOTIVOS: Record<Motivo, string> = { persona: 'Nombra o señala a alguien', falso: 'Es falso', ofensivo: 'Insulta o amenaza' };

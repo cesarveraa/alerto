@@ -1,11 +1,11 @@
 import L from 'leaflet';
 import { useEffect, useRef, type RefObject } from 'react';
-import { estadoDe } from '../datos/reglas';
-import { TIPOS, type Punto, type Reporte, type Zona } from '../datos/tipos';
-import { senalHtml } from './Senal';
+import { estadoDe } from '../../nucleo/reglas.ts';
+import { TIPOS, type Aviso, type Punto, type Zona } from '../../nucleo/tipos.ts';
+import { senalHtml } from './Senal.tsx';
 
 interface Props {
-  reportes: Reporte[];
+  avisos: Aviso[];
   ahora: number;
   elegido?: string;
   zona?: Zona;
@@ -13,23 +13,32 @@ interface Props {
   marca?: Punto;
   /** Aquí se deja el centro de lo que se está viendo. */
   centro: RefObject<Punto>;
+  /** El panel que tapa una parte del mapa. */
+  panel: RefObject<HTMLElement | null>;
   alMarcar: (p: Punto) => void;
-  alElegir: (r: Reporte) => void;
+  alElegir: (r: Aviso) => void;
 }
 
-/** En pantallas anchas el panel tapa la izquierda del mapa: lo que se mira queda al centro de lo que sí se ve. */
-const desfase = () => (matchMedia('(max-width: 52rem)').matches ? 0 : 208);
+/** Lo que ocupan el nombre y el botón de emergencia arriba, en el teléfono. */
+const TITULO = 64;
+const ANGOSTO = matchMedia('(max-width: 52rem)');
 
-function irA(m: L.Map, p: Punto, zoom: number, animate: boolean) {
-  m.setView(m.unproject(m.project(p, zoom).subtract([desfase(), 0]), zoom), zoom, { animate });
-}
-
-export function Mapa({ reportes, ahora, elegido, zona, marca, centro, alMarcar, alElegir }: Props) {
+export function Mapa({ avisos, ahora, elegido, zona, marca, centro, panel, alMarcar, alElegir }: Props) {
   const caja = useRef<HTMLDivElement>(null);
   const mapa = useRef<L.Map>(null);
   const capas = useRef<{ avisos: L.LayerGroup; zona: L.LayerGroup; marca: L.LayerGroup }>(null);
   const funciones = useRef({ alMarcar, alElegir });
   useEffect(() => { funciones.current = { alMarcar, alElegir }; });
+
+  /** Cuánto correr el mapa para que lo que se mira quede al centro de lo que sí se ve. */
+  function corrido(m: L.Map): [number, number] {
+    const p = panel.current?.getBoundingClientRect();
+    if (!p) return [0, 0];
+    return ANGOSTO.matches ? [0, (Math.min(p.height, m.getSize().y * .6) - TITULO) / 2] : [-p.right / 2, 0];
+  }
+  function irA(m: L.Map, p: Punto, zoom: number, animate: boolean) {
+    m.setView(m.unproject(m.project(p, zoom).add(corrido(m)), zoom), zoom, { animate });
+  }
 
   useEffect(() => {
     const elemento = caja.current!;
@@ -38,7 +47,7 @@ export function Mapa({ reportes, ahora, elegido, zona, marca, centro, alMarcar, 
     L.control.zoom({ position: 'bottomright', zoomInTitle: 'Acercar', zoomOutTitle: 'Alejar' }).addTo(m);
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(m);
     m.on('click', (e) => funciones.current.alMarcar({ lat: e.latlng.lat, lng: e.latlng.lng }));
-    m.on('moveend', () => { const { lat, lng } = m.containerPointToLatLng(m.getSize().divideBy(2).add([desfase(), 0])); centro.current = { lat, lng }; });
+    m.on('moveend', () => { const { lat, lng } = m.containerPointToLatLng(m.getSize().divideBy(2).subtract(corrido(m))); centro.current = { lat, lng }; });
     mapa.current = m;
     capas.current = { zona: L.layerGroup().addTo(m), avisos: L.layerGroup().addTo(m), marca: L.layerGroup().addTo(m) };
     const medidor = new ResizeObserver(() => m.invalidateSize({ animate: false }));
@@ -46,10 +55,10 @@ export function Mapa({ reportes, ahora, elegido, zona, marca, centro, alMarcar, 
     return () => { medidor.disconnect(); m.remove(); };
   }, []);
 
-  const firma = JSON.stringify(reportes.map((r) => [r.id, estadoDe(r, ahora), r.id === elegido]));
+  const firma = JSON.stringify(avisos.map((r) => [r.id, estadoDe(r, ahora), r.id === elegido]));
   useEffect(() => {
     const capa = capas.current!.avisos.clearLayers();
-    for (const r of reportes) {
+    for (const r of avisos) {
       const nombre = `${TIPOS[r.tipo].nombre}${r.lugar && ` en ${r.lugar}`}`;
       const grande = r.id === elegido;
       const lado = grande ? 62 : 46;
@@ -69,14 +78,23 @@ export function Mapa({ reportes, ahora, elegido, zona, marca, centro, alMarcar, 
     const capa = capas.current!.marca.clearLayers();
     if (marca) L.marker(marca, { icon: L.divIcon({ className: 'punto-marcado', iconSize: [34, 34] }), interactive: false, alt: 'Lugar marcado' }).addTo(capa);
     const m = mapa.current!;
-    if (marca && (!m.getBounds().contains(marca) || m.latLngToContainerPoint(marca).x < desfase() * 2)) irA(m, marca, m.getZoom(), false);
+    if (marca && (!m.getBounds().contains(marca) || tapado(m, marca))) irA(m, marca, m.getZoom(), false);
   }, [marca?.lat, marca?.lng]);
+
+  // Al empezar a marcar, el punto queda al centro de lo que se ve.
+  useEffect(() => { if (marca) irA(mapa.current!, marca, Math.max(mapa.current!.getZoom(), 14), false); }, [Boolean(marca)]);
 
   // Al abrir un aviso el mapa va hacia él.
   useEffect(() => {
-    const r = reportes.find((x) => x.id === elegido);
+    const r = avisos.find((x) => x.id === elegido);
     if (r) irA(mapa.current!, r.punto, Math.max(mapa.current!.getZoom(), 15), !matchMedia('(prefers-reduced-motion: reduce)').matches);
   }, [elegido]);
+
+  function tapado(m: L.Map, p: Punto) {
+    const { x, y } = m.latLngToContainerPoint(p);
+    const [dx, dy] = corrido(m);
+    return ANGOSTO.matches ? y < TITULO || y > m.getSize().y - TITULO - dy * 2 : x < -dx * 2;
+  }
 
   return <div ref={caja} className="mapa" role="region" aria-label="Mapa de avisos" />;
 }
