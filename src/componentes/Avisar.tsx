@@ -5,6 +5,7 @@ import { TIPOS, type AvisoMio, type Punto, type Tipo } from '../../nucleo/tipos.
 import { avisar, votar } from '../datos/avisos.ts';
 import { miUbicacion } from '../datos/telefono.ts';
 import { useTarea, Volver } from './comunes.tsx';
+import { ElegirFoto } from './Foto.tsx';
 import { Senal } from './Senal.tsx';
 
 export const UsarUbicacion = ({ alUbicar }: { alUbicar: (p: Punto) => void }) => {
@@ -29,6 +30,7 @@ interface Props { tipo: Tipo; punto: Punto; igual?: AvisoMio; ahora: number; alM
 
 export function Avisar({ tipo, punto, igual, ahora, alMarcar, alEscribir, alVolver, alVer }: Props) {
   const [texto, setTexto] = useState('');
+  const [foto, setFoto] = useState<string>();
   const { ocupado, hacer, error } = useTarea();
   return (
     <>
@@ -42,8 +44,9 @@ export function Avisar({ tipo, punto, igual, ahora, alMarcar, alEscribir, alVolv
             : <button type="button" className="boton amarillo" disabled={ocupado} onClick={() => hacer(async () => { if (igual.miVoto !== 'sigue') await votar(igual, 'sigue'); alVer(igual.id, 'Gracias por confirmarlo.'); })}>Es lo mismo, sigue</button>}
         </div>
       )}
-      <form onSubmit={(e) => { e.preventDefault(); hacer(async () => alVer(await avisar({ tipo, punto, texto }), 'Listo, tus vecinos ya lo ven. Cuando tres lo confirmen, quedará confirmado.')); }}>
+      <form onSubmit={(e) => { e.preventDefault(); hacer(async () => alVer(await avisar({ tipo, punto, texto, foto }), 'Listo, tus vecinos ya lo ven. Cuando tres lo confirmen, quedará confirmado.')); }}>
         <label>{TIPOS[tipo].pregunta}<textarea required rows={3} maxLength={LETRAS} value={texto} onFocus={alEscribir} onChange={(e) => setTexto(e.target.value)} /></label>
+        <ElegirFoto alCambiar={setFoto} />
         <p className="nota">No pongas nombres, placas ni señas de personas.</p>
         {error}
         <button className="boton ancho" disabled={ocupado || !texto.trim()}>{ocupado ? 'Enviando…' : igual ? 'Es otra cosa, avisar' : 'Avisar a los vecinos'}</button>

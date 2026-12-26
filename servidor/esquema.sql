@@ -44,6 +44,32 @@ CREATE TABLE IF NOT EXISTS denuncias (
   PRIMARY KEY (aviso, vecino)
 );
 
+CREATE TABLE IF NOT EXISTS fotos (
+  aviso text PRIMARY KEY REFERENCES avisos ON DELETE CASCADE,
+  jpeg  bytea NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS comentarios (
+  id       text PRIMARY KEY,
+  aviso    text NOT NULL REFERENCES avisos ON DELETE CASCADE,
+  vecino   text NOT NULL REFERENCES vecinos,
+  texto    text NOT NULL CHECK (length(texto) <= 200),
+  creado   bigint NOT NULL,
+  oculto   boolean NOT NULL DEFAULT false,
+  revisado boolean NOT NULL DEFAULT false,
+  borrado  boolean NOT NULL DEFAULT false
+);
+CREATE INDEX IF NOT EXISTS comentarios_del_aviso ON comentarios (aviso, creado);
+CREATE INDEX IF NOT EXISTS comentarios_de ON comentarios (vecino, creado);
+
+CREATE TABLE IF NOT EXISTS denuncias_comentarios (
+  comentario text NOT NULL REFERENCES comentarios ON DELETE CASCADE,
+  vecino     text NOT NULL REFERENCES vecinos,
+  motivo     text NOT NULL,
+  momento    bigint NOT NULL,
+  PRIMARY KEY (comentario, vecino)
+);
+
 -- Las cuentas de cada aviso salen siempre de sus votos.
 CREATE OR REPLACE FUNCTION contar_votos() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE el text := coalesce(NEW.aviso, OLD.aviso);

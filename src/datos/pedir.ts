@@ -6,6 +6,8 @@ export const DEMO = import.meta.env.MODE === 'demo';
 export const SERVIDOR = (import.meta.env.VITE_SERVIDOR ?? '').replace(/\/$/, '');
 const LLAVE = 'alerto-llave';
 
+export const direccionDeFoto = (id: string) => `${SERVIDOR || '.'}/api/avisos/${id}/foto`;
+
 export class SinRed extends Error {}
 
 async function alServidor({ metodo, ruta, cuerpo, llave }: Pedido): Promise<Respuesta> {

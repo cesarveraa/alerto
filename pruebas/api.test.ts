@@ -1,10 +1,12 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { vacio, type Almacen } from '../nucleo/almacen.ts';
-import { atender, DENUNCIAS, POR_HORA, type Entorno, type Evento } from '../nucleo/api.ts';
-import type { AvisoMio, Denunciado } from '../nucleo/tipos.ts';
+import { atender, COMENTARIOS_POR_HORA, DENUNCIAS, POR_HORA, type Entorno, type Evento } from '../nucleo/api.ts';
+import type { AvisoMio, Comentario, ComentarioDenunciado, Denunciado } from '../nucleo/tipos.ts';
 import { BASES } from './bases.ts';
 
 const HORA = 3_600_000;
+/** Lo mínimo de un JPEG, con un bloque de datos escondidos. */
+const JPEG = btoa('\xff\xd8\xff\xe0\x00\x04JF\xff\xe1\x00\x05GPS\xff\xda\x00\x02imagen\xff\xd9');
 const PUNTO = { lat: -16.5106, lng: -68.1262 };
 
 describe.each(BASES)('API %s', (_, crear) => {
@@ -33,13 +35,17 @@ describe.each(BASES)('API %s', (_, crear) => {
   const votar = (llave: string, id: string, voto: unknown) => pedir<AvisoMio>(llave, `POST /avisos/${id}/voto`, { voto });
   const mapa = async (llave?: string) => (await pedir<{ avisos: AvisoMio[]; reconocido: boolean }>(llave, 'GET /avisos')).datos;
 
+  const denunciado = async () => (await pedir<{ avisos: Denunciado[]; comentarios: ComentarioDenunciado[] }>('moderar', 'GET /moderacion')).datos;
+  const comentar = (llave: string | undefined, id: string, texto: unknown) => pedir<Comentario[]>(llave, `POST /avisos/${id}/comentarios`, { texto });
+  const leer = async (id: string, llave?: string) => (await pedir<Comentario[]>(llave, `GET /avisos/${id}/comentarios`)).datos;
+
   it('avisa, y los demás lo ven sin saber de quién es', async () => {
     const [ana, beto] = await nuevos(2);
     const { datos } = await avisar(ana, { texto: '  Dos autos  ' });
     expect(datos).toMatchObject({ texto: 'Dos autos', lugar: 'Sopocachi', sigue: 0, propio: true, cerrado: false, punto: PUNTO });
     const [visto] = (await mapa(beto)).avisos;
     expect(visto).toMatchObject({ id: datos.id, propio: false });
-    expect(Object.keys(visto).sort()).toEqual(['cerrado', 'creado', 'id', 'lugar', 'miVoto', 'propio', 'punto', 'sigue', 'termino', 'texto', 'tipo', 'visto']);
+    expect(Object.keys(visto).sort()).toEqual(['cerrado', 'comentarios', 'creado', 'foto', 'id', 'lugar', 'miVoto', 'propio', 'punto', 'sigue', 'termino', 'texto', 'tipo', 'visto']);
     expect(eventos).toEqual([{ aviso: expect.not.objectContaining({ propio: expect.anything() }) }]);
     expect((await mapa()).avisos).toHaveLength(1);
   });
@@ -128,12 +134,79 @@ describe.each(BASES)('API %s', (_, crear) => {
 
     expect((await pedir('otra', 'GET /moderacion')).estado).toBe(401);
     expect((await pedir(ana, `POST /moderacion/${id}`, { accion: 'dejar' })).estado).toBe(401);
-    expect((await pedir<Denunciado[]>('moderar', 'GET /moderacion')).datos).toMatchObject([{ id, oculto: true, motivos: { persona: 2, falso: 1 } }]);
+    expect((await denunciado()).avisos).toMatchObject([{ id, oculto: true, motivos: { persona: 2, falso: 1 } }]);
     await pedir('moderar', `POST /moderacion/${id}`, { accion: 'dejar' });
     expect((await mapa()).avisos).toHaveLength(1);
     await denunciar(otros[3]);
     expect((await mapa()).avisos).toHaveLength(1);
-    expect((await pedir<Denunciado[]>('moderar', 'GET /moderacion')).datos).toEqual([]);
+    expect((await denunciado()).avisos).toEqual([]);
+  });
+
+  it('publica con foto, sin los datos escondidos, y se va con el aviso', async () => {
+    const [ana, beto] = await nuevos(2);
+    const { datos } = await avisar(ana, { foto: JPEG });
+    expect(datos.foto).toBe(true);
+    const { foto } = (await pedir<{ foto: string }>(beto, `GET /avisos/${datos.id}/foto`)).datos;
+    expect(atob(foto)).not.toContain('GPS');
+    expect(atob(foto)).toBe('\xff\xd8\xff\xe0\x00\x04JF\xff\xda\x00\x02imagen\xff\xd9');
+    for (const mal of ['no es base64', btoa('GIF89a'), btoa('\xff\xd8\xff\xe1\xff\xff'), 'A'.repeat(700_000)]) expect((await avisar(beto, { foto: mal })).estado).toBe(400);
+    expect((await avisar(beto)).datos.foto).toBe(false);
+    await pedir(ana, `DELETE /avisos/${datos.id}`);
+    expect((await pedir(beto, `GET /avisos/${datos.id}/foto`)).estado).toBe(404);
+    expect(await almacen.foto(datos.id)).toBe(null);
+  });
+
+  it('conversa en una publicación sin decir quién es cada uno', async () => {
+    const [ana, beto, caro] = await nuevos(3);
+    const { id } = (await avisar(ana)).datos;
+    reloj += 1000; await comentar(beto, id, ' Ya llegó el tránsito ');
+    reloj += 1000; await comentar(caro, id, 'Hay un solo carril');
+    reloj += 1000; await comentar(ana, id, 'Siguen esperando la grúa');
+    expect(await leer(id, beto)).toEqual([
+      { id: expect.any(String), texto: 'Ya llegó el tránsito', creado: reloj - 2000, vecino: 1, propio: true },
+      expect.objectContaining({ vecino: 2, propio: false }), expect.objectContaining({ vecino: 0, propio: false }),
+    ]);
+    expect(eventos.at(-1)).toMatchObject({ aviso: { id, comentarios: 3 } });
+    const [suyo] = await leer(id);
+    expect((await pedir(ana, `DELETE /comentarios/${suyo.id}`)).estado).toBe(403);
+    expect((await pedir(beto, `DELETE /comentarios/${suyo.id}`)).estado).toBe(204);
+    // Los números no se corren.
+    expect((await leer(id)).map((c) => c.vecino)).toEqual([2, 0]);
+    expect((await mapa()).avisos[0].comentarios).toBe(2);
+    for (const mal of ['  ', 'x'.repeat(201), 7]) expect((await comentar(beto, id, mal)).estado).toBe(400);
+    expect((await comentar(undefined, id, 'hola')).estado).toBe(401);
+    expect((await comentar(beto, 'no-existe', 'hola')).estado).toBe(404);
+  });
+
+  it('limita los comentarios por hora', async () => {
+    const [ana, beto] = await nuevos(2);
+    const { id } = (await avisar(ana)).datos;
+    for (let i = 0; i < COMENTARIOS_POR_HORA; i++) expect((await comentar(beto, id, `van ${i}`)).estado).toBe(200);
+    expect((await comentar(beto, id, 'uno más')).estado).toBe(429);
+  });
+
+  it('un comentario denunciado se esconde solo, sin tocar el aviso', async () => {
+    const [ana, beto, ...otros] = await nuevos(6);
+    const { id } = (await avisar(ana, { foto: JPEG })).datos;
+    await comentar(beto, id, 'Fue el del tercer piso');
+    const [malo] = await leer(id);
+    const denunciar = (l: string) => pedir(l, `POST /comentarios/${malo.id}/denuncia`, { motivo: 'persona' });
+    expect((await denunciar(beto)).estado).toBe(403);
+    for (let i = 0; i < DENUNCIAS; i++) await denunciar(otros[0]);
+    expect(await leer(id)).toHaveLength(1);
+    await denunciar(otros[1]); await denunciar(otros[2]);
+    expect(await leer(id)).toEqual([]);
+    expect((await mapa()).avisos).toMatchObject([{ id, comentarios: 0 }]);
+    expect((await denunciado()).comentarios).toMatchObject([{ id: malo.id, texto: 'Fue el del tercer piso', lugar: 'Sopocachi', oculto: true, motivos: { persona: 3 } }]);
+    expect((await pedir(ana, `POST /moderacion/${malo.id}/comentario`, { accion: 'dejar' })).estado).toBe(401);
+    expect((await pedir(ana, `GET /moderacion/${id}/foto`)).estado).toBe(401);
+    expect((await pedir('moderar', `GET /moderacion/${id}/foto`)).estado).toBe(200);
+    await pedir('moderar', `POST /moderacion/${malo.id}/comentario`, { accion: 'dejar' });
+    expect(await leer(id)).toHaveLength(1);
+    await pedir('moderar', `POST /moderacion/${malo.id}/comentario`, { accion: 'bloquear' });
+    expect(await leer(id)).toEqual([]);
+    expect((await comentar(beto, id, 'otra vez')).estado).toBe(403);
+    expect((await denunciado()).comentarios).toEqual([]);
   });
 
   it('un teléfono bloqueado puede mirar, pero no participar', async () => {

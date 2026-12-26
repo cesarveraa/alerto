@@ -6,7 +6,7 @@ export type Estado = 'nuevo' | 'confirmado' | 'terminado';
 export type Voto = 'sigue' | 'termino';
 export type Motivo = 'persona' | 'falso' | 'ofensivo';
 
-/** Un aviso como lo ve cualquiera. Nunca dice quién lo escribió. */
+/** Un aviso es una publicación con su lugar en el mapa. Así lo ve cualquiera. Nunca dice quién lo escribió. */
 export interface Aviso {
   id: string;
   tipo: Tipo;
@@ -21,6 +21,18 @@ export interface Aviso {
   termino: number;
   /** Quien avisó dijo que ya terminó. */
   cerrado: boolean;
+  foto: boolean;
+  comentarios: number;
+}
+
+/** Lo que escribe un vecino en la publicación de otro. No hay nombres: se numeran dentro de cada publicación. */
+export interface Comentario {
+  id: string;
+  texto: string;
+  creado: number;
+  /** 0 es quien avisó; los demás van en el orden en que hablaron. */
+  vecino: number;
+  propio: boolean;
 }
 
 /** Lo que sabe además quien lo pide desde su propio teléfono. */
@@ -28,6 +40,8 @@ export interface AvisoMio extends Aviso { propio: boolean; miVoto?: Voto }
 
 /** Un aviso que los vecinos denunciaron, para quien modera. */
 export interface Denunciado extends Aviso { oculto: boolean; motivos: Partial<Record<Motivo, number>> }
+
+export interface ComentarioDenunciado { id: string; tipo: Tipo; lugar: string; texto: string; creado: number; oculto: boolean; motivos: Partial<Record<Motivo, number>> }
 
 export interface Zona { centro: Punto; radio: number }
 

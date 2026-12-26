@@ -1,13 +1,25 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { enMetros, estadoDe, haceCuanto, metros } from '../../nucleo/reglas.ts';
 import { MOTIVOS, TIPOS, type AvisoMio, type Motivo, type Punto } from '../../nucleo/tipos.ts';
-import { borrar, cerrar, denunciar, votar } from '../datos/avisos.ts';
+import { borrar, cerrar, denunciar, denunciarComentario, votar } from '../datos/avisos.ts';
+import { Comentarios } from './Comentarios.tsx';
 import { ESTADOS, useTarea, Volver } from './comunes.tsx';
+import { Foto } from './Foto.tsx';
 import { Senal } from './Senal.tsx';
 
-export function Detalle({ aviso: a, ahora, centro, alVolver }: { aviso: AvisoMio; ahora: number; centro?: Punto; alVolver: (mensaje?: string) => void }) {
+export function Detalle({ aviso: a, ahora, centro, alEscribir, alVolver }: { aviso: AvisoMio; ahora: number; centro?: Punto; alEscribir: () => void; alVolver: (mensaje?: string) => void }) {
   const motivos = useRef<HTMLDialogElement>(null);
+  /** El comentario que se está denunciando; sin él, se denuncia el aviso. */
+  const [comentario, setComentario] = useState<string>();
   const { ocupado, hacer, error } = useTarea();
+  const denunciarAlgo = (id?: string) => { setComentario(id); motivos.current?.showModal(); };
+  const conMotivo = (m: Motivo) => hacer(async () => {
+    motivos.current?.close();
+    if (comentario) { await denunciarComentario(comentario, a.id, m); setGracias(true); return; }
+    await denunciar(a.id, m);
+    alVolver('Gracias. Lo vamos a revisar.');
+  });
+  const [gracias, setGracias] = useState(false);
   const estado = estadoDe(a, ahora);
   // Lo que venció o cerró quien avisó ya no se vota; lo que terminó por votos se puede corregir.
   const seVota = !a.cerrado && estadoDe({ ...a, termino: 0 }, ahora) !== 'terminado';
@@ -18,6 +30,7 @@ export function Detalle({ aviso: a, ahora, centro, alVolver }: { aviso: AvisoMio
         <div><h2 tabIndex={-1}>{TIPOS[a.tipo].nombre}</h2><p>{a.lugar || 'Lugar marcado en el mapa'}{centro && `, a ${enMetros(metros(a.punto, centro))} de tu zona`}</p></div>
       </div>
       <p className="texto">{a.texto}</p>
+      {a.foto && <Foto aviso={a} />}
       <p><strong>{ESTADOS[estado]}.</strong> Avisado {haceCuanto(a.creado, ahora)}, visto por última vez {haceCuanto(a.visto, ahora)}.</p>
       {a.sigue + a.termino > 0 && (
         <div className="balanza" role="img" aria-label={`${a.sigue} dicen que sigue y ${a.termino} que ya terminó`}>
@@ -42,16 +55,18 @@ export function Detalle({ aviso: a, ahora, centro, alVolver }: { aviso: AvisoMio
         </>
       )}
       {error}
+      <Comentarios aviso={a} ahora={ahora} alEscribir={alEscribir} alDenunciar={denunciarAlgo} />
+      {gracias && <p className="mensaje" role="status">Gracias. Vamos a revisar ese comentario.</p>}
       <div className="acciones">
         <Volver alVolver={() => alVolver()} />
-        {!a.propio && <button type="button" className="enlace" onClick={() => motivos.current?.showModal()}>Denunciar este aviso</button>}
+        {!a.propio && <button type="button" className="enlace" onClick={() => denunciarAlgo()}>Denunciar este aviso</button>}
       </div>
 
       <dialog ref={motivos} className="oscuro" aria-labelledby="t-denuncia">
         <h2 id="t-denuncia">¿Qué tiene de malo?</h2>
         <p>Con tres denuncias se esconde hasta que alguien lo revise.</p>
         {(Object.entries(MOTIVOS) as [Motivo, string][]).map(([m, texto]) => (
-          <button key={m} type="button" className="boton ancho" onClick={() => { motivos.current?.close(); hacer(async () => { await denunciar(a.id, m); alVolver('Gracias. Lo vamos a revisar.'); }); }}>{texto}</button>
+          <button key={m} type="button" className="boton ancho" onClick={() => conMotivo(m)}>{texto}</button>
         ))}
         <form method="dialog"><button className="boton borde ancho">Cancelar</button></form>
       </dialog>

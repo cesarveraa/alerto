@@ -8,6 +8,8 @@ interface Props {
   avisos: Aviso[];
   ahora: number;
   elegido?: string;
+  /** El que se está viendo en el muro. */
+  mirando?: string;
   zona?: Zona;
   /** Punto que se está marcando; si existe, tocar el mapa lo mueve. */
   marca?: Punto;
@@ -23,7 +25,7 @@ interface Props {
 const TITULO = 64;
 const ANGOSTO = matchMedia('(max-width: 52rem)');
 
-export function Mapa({ avisos, ahora, elegido, zona, marca, centro, panel, alMarcar, alElegir }: Props) {
+export function Mapa({ avisos, ahora, elegido, mirando, zona, marca, centro, panel, alMarcar, alElegir }: Props) {
   const caja = useRef<HTMLDivElement>(null);
   const mapa = useRef<L.Map>(null);
   const capas = useRef<{ avisos: L.LayerGroup; zona: L.LayerGroup; marca: L.LayerGroup }>(null);
@@ -55,12 +57,12 @@ export function Mapa({ avisos, ahora, elegido, zona, marca, centro, panel, alMar
     return () => { medidor.disconnect(); m.remove(); };
   }, []);
 
-  const firma = JSON.stringify(avisos.map((r) => [r.id, estadoDe(r, ahora), r.id === elegido]));
+  const firma = JSON.stringify(avisos.map((r) => [r.id, estadoDe(r, ahora), r.id === elegido || r.id === mirando]));
   useEffect(() => {
     const capa = capas.current!.avisos.clearLayers();
     for (const r of avisos) {
       const nombre = `${TIPOS[r.tipo].nombre}${r.lugar && ` en ${r.lugar}`}`;
-      const grande = r.id === elegido;
+      const grande = r.id === elegido || r.id === mirando;
       const lado = grande ? 62 : 46;
       L.marker(r.punto, {
         icon: L.divIcon({ className: `marca-aviso ${estadoDe(r, ahora)} ${grande ? 'elegida' : ''}`, html: senalHtml(r.tipo, lado), iconSize: [lado, lado] }),
@@ -89,6 +91,12 @@ export function Mapa({ avisos, ahora, elegido, zona, marca, centro, panel, alMar
     const r = avisos.find((x) => x.id === elegido);
     if (r) irA(mapa.current!, r.punto, Math.max(mapa.current!.getZoom(), 15), !matchMedia('(prefers-reduced-motion: reduce)').matches);
   }, [elegido]);
+
+  // Al recorrer el muro solo se mueve si la señal no está a la vista.
+  useEffect(() => {
+    const m = mapa.current!, r = avisos.find((x) => x.id === mirando);
+    if (r && !elegido && (!m.getBounds().contains(r.punto) || tapado(m, r.punto))) irA(m, r.punto, m.getZoom(), !matchMedia('(prefers-reduced-motion: reduce)').matches);
+  }, [mirando]);
 
   function tapado(m: L.Map, p: Punto) {
     const { x, y } = m.latLngToContainerPoint(p);

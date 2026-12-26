@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { buscarIgual, dentroDe, enMetros, estadoDe, haceCuanto, ordenar, VECINOS } from '../nucleo/reglas.ts';
 import { NIVELES, TIPOS, type Nivel, type Punto, type Tipo } from '../nucleo/tipos.ts';
 import { Avisar, ElegirTipo, UsarUbicacion } from './componentes/Avisar.tsx';
-import { Grupo, Volver } from './componentes/comunes.tsx';
+import { Volver } from './componentes/comunes.tsx';
 import { Detalle } from './componentes/Detalle.tsx';
 import { Mapa } from './componentes/Mapa.tsx';
 import { Moderar } from './componentes/Moderar.tsx';
+import { Muro } from './componentes/Publicacion.tsx';
 import { useHoja } from './componentes/useHoja.ts';
 import { buscarPorNumero, cambiarZona, empezar, useEstado } from './datos/avisos.ts';
 import { DEMO } from './datos/pedir.ts';
@@ -24,20 +25,27 @@ export function App() {
   const [marca, setMarca] = useState<Punto>(CENTRO);
   const [mensaje, setMensaje] = useState<{ texto: string; ver?: string }>();
   const [ahora, setAhora] = useState(Date.now);
+  /** La publicación que se está mirando en el muro; su señal se agranda en el mapa. */
+  const [mirando, setMirando] = useState<string>();
   const emergencia = useRef<HTMLDialogElement>(null);
   const centroVisto = useRef<Punto>(CENTRO);
   const panel = useRef<HTMLElement>(null);
   const cuerpo = useRef<HTMLDivElement>(null);
+  /** Dónde iba el muro, para seguir ahí al volver de una publicación. */
+  const lectura = useRef(0);
   const { alto, setAlto, agarre } = useHoja(panel);
 
   function ir(v: Vista, texto = '') {
+    if (vista.en === 'lista') lectura.current = v.en === 'aviso' ? cuerpo.current?.scrollTop ?? 0 : 0;
+    const hasta = v.en === 'lista' && vista.en === 'aviso' && !texto ? lectura.current : 0;
     setVista(v);
+    setMirando(undefined);
     setMensaje(texto ? { texto } : undefined);
     setAhora(Date.now());
     if (v.en === 'zona') setMarca(zona?.centro ?? CENTRO);
     // Para marcar un lugar hace falta ver el mapa; para elegir el tipo o leer, no tanto.
     setAlto((v.en === 'avisar' && !v.tipo) || v.en === 'acerca' || v.en === 'moderar' ? 'alto' : 'medio');
-    requestAnimationFrame(() => { cuerpo.current?.scrollTo(0, 0); if (v.en !== 'lista') cuerpo.current?.querySelector<HTMLElement>('h2')?.focus(); });
+    requestAnimationFrame(() => { cuerpo.current?.scrollTo(0, hasta); if (v.en !== 'lista') cuerpo.current?.querySelector<HTMLElement>('h2')?.focus(); });
   }
 
   /** Un paso atrás. Devuelve `false` si ya no hay a dónde volver. */
@@ -68,6 +76,18 @@ export function App() {
   const enMapa = elegido && !lista.includes(elegido) ? [...lista, elegido] : lista;
   const ver = (id: string) => ir({ en: 'aviso', id });
 
+  /** Al recorrer el muro, el mapa va siguiendo la publicación que quedó arriba. */
+  function seguir() {
+    const c = cuerpo.current!;
+    if (vista.en !== 'lista') return;
+    const borde = c.getBoundingClientRect().top + 90;
+    const arriba = c.scrollTop < 40 ? undefined : [...c.querySelectorAll<HTMLElement>('[data-aviso]')].find((e) => e.getBoundingClientRect().bottom > borde);
+    setMirando(arriba && arriba.getBoundingClientRect().top < borde + 60 ? arriba.dataset.aviso : undefined);
+  }
+
+  /** Con ratón, pasar por encima de una publicación señala su lugar. */
+  const senalar = (id?: string) => { if (matchMedia('(hover: hover)').matches) setMirando(id); };
+
   function marcar(p: Punto) {
     setMarca(p);
     if (vista.en === 'zona') cambiarZona({ centro: p, radio: zona?.radio ?? 600 });
@@ -88,14 +108,14 @@ export function App() {
 
       <main>
         <Mapa
-          avisos={enMapa} ahora={ahora} elegido={elegido?.id} zona={vista.en === 'zona' ? { centro: marca, radio: zona?.radio ?? 600 } : zona} marca={marcando ? marca : undefined}
+          avisos={enMapa} ahora={ahora} elegido={elegido?.id} mirando={mirando} zona={vista.en === 'zona' ? { centro: marca, radio: zona?.radio ?? 600 } : zona} marca={marcando ? marca : undefined}
           centro={centroVisto} panel={panel} alMarcar={(p) => { if (marcando) marcar(p); }}
           alElegir={(a) => { if (marcando) marcar(a.punto); else ver(a.id); }}
         />
 
         <section className={`panel ${alto}`} ref={panel} aria-label="Avisos">
           <button type="button" className="agarre" aria-label={alto === 'alto' ? 'Achicar el panel' : 'Agrandar el panel'} {...agarre} />
-          <div className="cuerpo" ref={cuerpo}>
+          <div className="cuerpo" ref={cuerpo} onScroll={seguir}>
             {mensaje && <p className="mensaje" role="status">{mensaje.texto}{mensaje.ver && <button type="button" className="enlace" onClick={() => ver(mensaje.ver!)}>Ver</button>}</p>}
             {sinRed && <p className="mensaje oscuro" role="status">Sin conexión.{al ? ` Estos avisos llegaron ${haceCuanto(al, ahora)}.` : ' Los avisos aparecen cuando vuelva.'}</p>}
 
@@ -109,9 +129,9 @@ export function App() {
                 </fieldset>
                 {!al && !sinRed ? <p className="nota" role="status">Buscando avisos…</p> : (
                   <>
-                    {zona && <Grupo titulo={`En tu zona, a ${enMetros(zona.radio)} a la redonda`} vacio="Todo tranquilo por aquí." avisos={enZona} ahora={ahora} alElegir={ver} centro={zona.centro} />}
+                    {zona && <Muro mirando={mirando} alSenalar={senalar} titulo={`En tu zona, a ${enMetros(zona.radio)} a la redonda`} vacio="Todo tranquilo por aquí." avisos={enZona} ahora={ahora} alAbrir={ver} centro={zona.centro} />}
                     <button type="button" className="boton borde ancho" onClick={() => ir({ en: 'zona' })}>{zona ? 'Cambiar mi zona' : 'Marcar mi zona'}</button>
-                    <Grupo titulo={zona ? 'En el resto de la ciudad' : 'En la ciudad'} vacio="No hay avisos de este tipo." avisos={resto} ahora={ahora} alElegir={ver} centro={zona?.centro} />
+                    <Muro mirando={mirando} alSenalar={senalar} titulo={zona ? 'En el resto de la ciudad' : 'En la ciudad'} vacio="No hay avisos de este tipo." avisos={resto} ahora={ahora} alAbrir={ver} centro={zona?.centro} />
                   </>
                 )}
                 <label className="casilla"><input type="checkbox" checked={terminados} onChange={(e) => setTerminados(e.target.checked)} />Mostrar también lo que ya terminó</label>
@@ -121,7 +141,7 @@ export function App() {
             )}
 
             {vista.en === 'aviso' && (elegido
-              ? <Detalle key={elegido.id} aviso={elegido} ahora={ahora} centro={zona?.centro} alVolver={(texto) => ir(LISTA, texto)} />
+              ? <Detalle key={elegido.id} aviso={elegido} ahora={ahora} centro={zona?.centro} alEscribir={() => setAlto('alto')} alVolver={(texto) => ir(LISTA, texto)} />
               : <><h2 tabIndex={-1}>Este aviso ya no está</h2><Volver alVolver={() => ir(LISTA)} /></>)}
 
             {vista.en === 'avisar' && (vista.tipo
@@ -147,7 +167,7 @@ export function App() {
             {vista.en === 'acerca' && (
               <>
                 <h2 tabIndex={-1}>Cómo funciona</h2>
-                <p>Alguien ve algo y lo marca en el mapa. Los vecinos dicen si sigue o si ya terminó.</p>
+                <p>Alguien ve algo y lo marca en el mapa. Los vecinos dicen si sigue o si ya terminó, y cuentan cómo va en los comentarios. Cada señal del mapa es una publicación del muro.</p>
                 <h3>Cuándo se confirma</h3><p>Con {VECINOS} vecinos que digan «sigue». Hasta entonces dice «sin confirmar»: tómalo con cuidado.</p>
                 <h3>Cuándo desaparece</h3><p>Cuando la mayoría dice que terminó, cuando lo cierra quien avisó, o cuando pasa su tiempo sin que nadie lo confirme: un choque dura 3 horas y una calle dañada, 3 días.</p>
                 <h3>Qué escribir</h3><p>Qué pasa, dónde y por dónde pasar. No publiques nombres, placas ni señas de personas: un error puede dañar a alguien. Si ves un aviso así, denúncialo.</p>

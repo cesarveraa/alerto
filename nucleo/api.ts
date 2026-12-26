@@ -1,6 +1,7 @@
-import type { Almacen, Fila, Vecino } from './almacen.ts';
+import type { Almacen, Fila, FilaComentario, Vecino } from './almacen.ts';
+import { limpiarFoto } from './foto.ts';
 import { barrioDe, enLaCiudad, estadoDe, MAS_VIEJO, seMuestra } from './reglas.ts';
-import { MOTIVOS, TIPOS, type Aviso, type AvisoMio, type Denunciado, type Motivo, type Punto, type Tipo, type Voto } from './tipos.ts';
+import { MOTIVOS, TIPOS, type Aviso, type AvisoMio, type Comentario, type ComentarioDenunciado, type Denunciado, type Motivo, type Punto, type Tipo, type Voto } from './tipos.ts';
 
 /**
  * Las reglas de Alerto. No saben dónde corren: en el servidor usan PostgreSQL, y en la
@@ -24,7 +25,8 @@ export interface Pedido { metodo: string; ruta: string; cuerpo?: unknown; /** Lo
 export interface Respuesta { estado: number; datos?: unknown }
 
 export const POR_HORA = 5;
-/** Con estas denuncias un aviso se esconde hasta que alguien lo revise. */
+export const COMENTARIOS_POR_HORA = 20;
+/** Con estas denuncias un aviso o un comentario se esconde hasta que alguien lo revise. */
 export const DENUNCIAS = 3;
 export const LETRAS = 200;
 
@@ -36,7 +38,7 @@ class Falla extends Error {
 type Cuerpo = Record<string, unknown>;
 interface Contexto extends Entorno { id: string; cuerpo: Cuerpo; llave?: string; yo: Vecino | null }
 
-const publico = ({ id, tipo, punto, lugar, texto, creado, visto, sigue, termino, cerrado }: Fila): Aviso => ({ id, tipo, punto, lugar, texto, creado, visto, sigue, termino, cerrado });
+const publico = ({ id, tipo, punto, lugar, texto, creado, visto, sigue, termino, cerrado, foto, comentarios }: Fila): Aviso => ({ id, tipo, punto, lugar, texto, creado, visto, sigue, termino, cerrado, foto, comentarios });
 const mio = (f: Fila, yo: Vecino | null): AvisoMio => ({ ...publico(f), propio: f.vecino === yo?.id, miVoto: f.miVoto ?? undefined });
 
 function opcion<T extends string>(v: unknown, opciones: Record<T, unknown>, mensaje: string): T {
@@ -55,7 +57,7 @@ function leerPunto(v: unknown): Punto {
 
 function vecino({ yo }: Contexto): Vecino {
   if (!yo) throw new Falla(401, 'No reconocemos este teléfono. Cierra Alerto y vuelve a abrirlo.');
-  if (yo.bloqueado) throw new Falla(403, 'Este teléfono ya no puede participar porque se borraron avisos suyos.');
+  if (yo.bloqueado) throw new Falla(403, 'Este teléfono ya no puede participar porque se borró algo que publicó.');
   return yo;
 }
 
@@ -72,9 +74,31 @@ async function elMio(c: Contexto) {
   return a;
 }
 
+async function elComentario(c: Contexto): Promise<FilaComentario> {
+  const x = await c.almacen.comentario(c.id);
+  if (!x || x.oculto || x.borrado) throw new Falla(404, 'Este comentario ya no está.');
+  await elAviso({ ...c, id: x.aviso });
+  return x;
+}
+
+function leerTexto(v: unknown, pedido: string): string {
+  const texto = typeof v === 'string' ? v.trim() : '';
+  if (!texto || texto.length > LETRAS) throw new Falla(400, `${pedido}, en ${LETRAS} letras o menos.`);
+  return texto;
+}
+
+/** Los que se pueden leer. El número de cada vecino no cambia aunque se borre lo que escribió. */
+async function conversacion({ almacen, yo }: Contexto, a: Fila): Promise<Comentario[]> {
+  const todos = await almacen.comentarios(a.id);
+  const orden = [a.vecino, ...new Set(todos.map((c) => c.vecino).filter((v) => v !== a.vecino))];
+  return todos.filter((c) => !c.oculto && !c.borrado).map(({ id, texto, creado, vecino: v }) => ({ id, texto, creado, vecino: orden.indexOf(v), propio: v === yo?.id }));
+}
+
 function moderador({ esModerador, llave }: Contexto) {
   if (!esModerador(llave)) throw new Falla(401, 'Esa clave no es.');
 }
+
+const leerAccion = (c: Contexto) => opcion<'dejar' | 'borrar' | 'bloquear'>(c.cuerpo.accion, { dejar: 1, borrar: 1, bloquear: 1 }, 'Elige qué hacer.');
 
 /** Cómo quedó un aviso después de un cambio: a todos y a quien lo cambió. */
 async function contar(c: Contexto, id: string): Promise<AvisoMio> {
@@ -102,12 +126,13 @@ const RUTAS: Record<string, (c: Contexto) => Promise<unknown>> = {
     const yo = vecino(c);
     const tipo = opcion<Tipo>(cuerpo.tipo, TIPOS, 'Elige qué está pasando.');
     const punto = leerPunto(cuerpo.punto);
-    const texto = typeof cuerpo.texto === 'string' ? cuerpo.texto.trim() : '';
-    if (!texto || texto.length > LETRAS) throw new Falla(400, `Cuenta qué pasa, en ${LETRAS} letras o menos.`);
+    const texto = leerTexto(cuerpo.texto, 'Cuenta qué pasa');
+    const foto = typeof cuerpo.foto === 'string' ? limpiarFoto(cuerpo.foto) : undefined;
+    if (cuerpo.foto && !foto) throw new Falla(400, 'No pudimos leer esa foto. Prueba con otra.');
     const creado = ahora();
     if (await almacen.contar(yo.id, creado - 3_600_000) >= POR_HORA) throw new Falla(429, `Son hasta ${POR_HORA} avisos por hora. Prueba más tarde.`);
     const id = crypto.randomUUID();
-    await almacen.crear({ id, vecino: yo.id, tipo, punto, lugar: barrioDe(punto), texto, creado });
+    await almacen.crear({ id, vecino: yo.id, tipo, punto, lugar: barrioDe(punto), texto, creado }, foto);
     return contar(c, id);
   },
 
@@ -115,6 +140,46 @@ const RUTAS: Record<string, (c: Contexto) => Promise<unknown>> = {
     const { id } = await elMio(c);
     await c.almacen.borrar(id);
     c.emitir({ fuera: id });
+  },
+
+  async 'GET /avisos/:id/foto'(c) {
+    const { id } = await elAviso(c);
+    const foto = await c.almacen.foto(id);
+    if (!foto) throw new Falla(404, 'Este aviso no tiene foto.');
+    return { foto };
+  },
+
+  async 'GET /avisos/:id/comentarios'(c) { return conversacion(c, await elAviso(c)); },
+
+  /** Los demás se enteran porque cambia la cuenta de comentarios del aviso. */
+  async 'POST /avisos/:id/comentarios'(c) {
+    const yo = vecino(c);
+    const a = await elAviso(c);
+    const texto = leerTexto(c.cuerpo.texto, 'Escribe tu comentario');
+    const creado = c.ahora();
+    if (await c.almacen.contarComentarios(yo.id, creado - 3_600_000) >= COMENTARIOS_POR_HORA) throw new Falla(429, `Son hasta ${COMENTARIOS_POR_HORA} comentarios por hora. Prueba más tarde.`);
+    await c.almacen.comentar({ id: crypto.randomUUID(), aviso: a.id, vecino: yo.id, texto, creado });
+    await contar(c, a.id);
+    return conversacion(c, a);
+  },
+
+  async 'DELETE /comentarios/:id'(c) {
+    const yo = vecino(c);
+    const x = await elComentario(c);
+    if (x.vecino !== yo.id) throw new Falla(403, 'Solo puede hacerlo quien lo escribió.');
+    await c.almacen.marcarComentario(x.id, { borrado: true });
+    await contar(c, x.aviso);
+  },
+
+  async 'POST /comentarios/:id/denuncia'(c) {
+    const yo = vecino(c);
+    const x = await elComentario(c);
+    if (x.vecino === yo.id) throw new Falla(403, 'Es tu comentario: puedes borrarlo.');
+    await c.almacen.denunciarComentario(x.id, yo.id, opcion<Motivo>(c.cuerpo.motivo, MOTIVOS, 'Elige un motivo.'), c.ahora());
+    if ((await c.almacen.comentario(x.id))!.denuncias >= DENUNCIAS && !x.revisado) {
+      await c.almacen.marcarComentario(x.id, { oculto: true });
+      await contar(c, x.aviso);
+    }
   },
 
   /** Quien avisó puede decir que ya terminó, sin esperar a los demás. */
@@ -146,18 +211,32 @@ const RUTAS: Record<string, (c: Contexto) => Promise<unknown>> = {
     }
   },
 
-  async 'GET /moderacion'(c): Promise<Denunciado[]> {
+  async 'GET /moderacion'(c): Promise<{ avisos: Denunciado[]; comentarios: ComentarioDenunciado[] }> {
     moderador(c);
     const lista = (await c.almacen.avisos(c.ahora() - MAS_VIEJO)).filter((a) => a.denuncias > 0 && !a.revisado);
-    const motivos = await c.almacen.motivos(lista.map((a) => a.id));
-    return lista.sort((a, b) => Number(b.oculto) - Number(a.oculto) || b.denuncias - a.denuncias).map((a) => ({ ...publico(a), oculto: a.oculto, motivos: motivos.get(a.id) ?? {} }));
+    const dichos = await c.almacen.comentariosDenunciados();
+    const motivos = await c.almacen.motivos([...lista, ...dichos].map((a) => a.id));
+    const comentarios = await Promise.all(dichos.map(async ({ id, aviso, texto, creado, oculto }) => {
+      const a = await c.almacen.aviso(aviso);
+      return a ? [{ id, tipo: a.tipo, lugar: a.lugar, texto, creado, oculto, motivos: motivos.get(id) ?? {} }] : [];
+    }));
+    const avisos = lista.sort((a, b) => Number(b.oculto) - Number(a.oculto) || b.denuncias - a.denuncias).map((a) => ({ ...publico(a), oculto: a.oculto, motivos: motivos.get(a.id) ?? {} }));
+    return { avisos, comentarios: comentarios.flat() };
+  },
+
+  /** Para decidir hay que poder verla, aunque el aviso esté escondido. */
+  async 'GET /moderacion/:id/foto'(c) {
+    moderador(c);
+    const foto = await c.almacen.foto(c.id);
+    if (!foto) throw new Falla(404, 'Este aviso no tiene foto.');
+    return { foto };
   },
 
   async 'POST /moderacion/:id'(c) {
     moderador(c);
     const a = await c.almacen.aviso(c.id);
     if (!a) throw new Falla(404, 'Este aviso ya no está.');
-    const accion = opcion<'dejar' | 'borrar' | 'bloquear'>(c.cuerpo.accion, { dejar: 1, borrar: 1, bloquear: 1 }, 'Elige qué hacer.');
+    const accion = leerAccion(c);
     if (accion === 'dejar') {
       await c.almacen.marcar(a.id, { oculto: false, revisado: true });
       await contar(c, a.id);
@@ -166,6 +245,16 @@ const RUTAS: Record<string, (c: Contexto) => Promise<unknown>> = {
     if (accion === 'bloquear') await c.almacen.bloquear(a.vecino);
     await c.almacen.borrar(a.id);
     c.emitir({ fuera: a.id });
+  },
+
+  async 'POST /moderacion/:id/comentario'(c) {
+    moderador(c);
+    const x = await c.almacen.comentario(c.id);
+    if (!x || x.borrado) throw new Falla(404, 'Este comentario ya no está.');
+    const accion = leerAccion(c);
+    if (accion === 'bloquear') await c.almacen.bloquear(x.vecino);
+    await c.almacen.marcarComentario(x.id, accion === 'dejar' ? { oculto: false, revisado: true } : { borrado: true });
+    if (await c.almacen.aviso(x.aviso)) await contar(c, x.aviso);
   },
 };
 

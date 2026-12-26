@@ -1,6 +1,6 @@
 import { App } from '@capacitor/app';
 import { BackgroundRunner } from '@capacitor/background-runner';
-import { Capacitor, SystemBars, SystemBarsStyle, SystemBarType } from '@capacitor/core';
+import { Capacitor } from '@capacitor/core';
 import { Geolocation } from '@capacitor/geolocation';
 import type { Punto, Zona } from '../../nucleo/tipos.ts';
 import { DEMO, SERVIDOR } from './pedir.ts';
@@ -9,8 +9,6 @@ import { DEMO, SERVIDOR } from './pedir.ts';
 export const EN_APP = Capacitor.isNativePlatform();
 /** La demostración no tiene a quién preguntarle por avisos nuevos. */
 export const PUEDE_NOTIFICAR = EN_APP && !DEMO;
-// Abajo siempre está el panel oscuro.
-if (EN_APP) SystemBars.setStyle({ style: SystemBarsStyle.Dark, bar: SystemBarType.NavigationBar }).catch(() => {});
 const LABEL = 'com.cesarvera.alerto.revisar';
 
 /** `atras` devuelve si había a dónde volver; si no, se sale de la app. */

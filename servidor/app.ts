@@ -6,6 +6,7 @@ import { rateLimit } from 'express-rate-limit';
 import helmet from 'helmet';
 import type { Almacen } from '../nucleo/almacen.ts';
 import { atender, type Entorno, type Evento } from '../nucleo/api.ts';
+import { FOTO_MAXIMA } from '../nucleo/foto.ts';
 
 const MINUTO = 60_000;
 
@@ -38,7 +39,7 @@ export function crearApp({ almacen, claveModeracion, pagina, https = false, inte
 
   app.set('trust proxy', intermedios);
   app.use(helmet({
-    contentSecurityPolicy: { directives: { 'img-src': ["'self'", 'data:', 'https://tile.openstreetmap.org'], 'upgrade-insecure-requests': https ? [] : null } },
+    contentSecurityPolicy: { directives: { 'img-src': ["'self'", 'data:', 'blob:', 'https://tile.openstreetmap.org'], 'upgrade-insecure-requests': https ? [] : null } },
     strictTransportSecurity: https,
     // OpenStreetMap pide saber desde qué sitio se usan sus mapas.
     referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
@@ -54,7 +55,8 @@ export function crearApp({ almacen, claveModeracion, pagina, https = false, inte
   });
 
   const limite = (minutos: number, limit: number, extra = {}) => rateLimit({ windowMs: minutos * MINUTO, limit, message: { error: 'Son muchos pedidos seguidos. Prueba de nuevo en unos minutos.' }, ...extra });
-  app.use('/api', limite(1, 120));
+  const esFoto = (req: Request) => req.method === 'GET' && req.path.endsWith('/foto');
+  app.use('/api', limite(1, 120, { skip: esFoto }), limite(1, 600));
   // Muchos teléfonos pueden salir por la misma dirección, pero no miles.
   app.use('/api/vecinos', limite(60, 30));
   app.use('/api/moderacion', limite(15, 10, { skipSuccessfulRequests: true }));
@@ -67,6 +69,15 @@ export function crearApp({ almacen, claveModeracion, pagina, https = false, inte
     req.on('close', () => { clearInterval(latido); oyentes.delete(res); });
   });
 
+  app.get('/api/avisos/:id/foto', async (req, res) => {
+    const { estado, datos } = await atender(entorno, { metodo: 'GET', ruta: `/avisos/${req.params.id}/foto` });
+    if (estado !== 200) { res.status(estado).json(datos); return; }
+    // Poco rato: si alguien la borra o la denuncian, deja de verse pronto.
+    res.set({ 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=600' }).send(Buffer.from((datos as { foto: string }).foto, 'base64'));
+  });
+
+  // Solo los avisos nuevos traen foto.
+  app.post('/api/avisos', express.json({ limit: FOTO_MAXIMA + 10_000 }));
   app.use('/api', express.json({ limit: '10kb' }), async (req, res) => {
     const llave = /^Bearer (.{1,200})$/.exec(req.headers.authorization ?? '')?.[1];
     const r = await atender(entorno, { metodo: req.method, ruta: req.path, cuerpo: req.body, llave });

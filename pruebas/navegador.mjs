@@ -14,13 +14,13 @@ async function abrir(opciones) {
   // Sin bajar el mapa: la prueba no carga el servidor de OpenStreetMap.
   await p.route('https://tile.openstreetmap.org/**', (r) => r.abort());
   await p.goto(url);
-  await p.locator('.fila').first().waitFor();
+  await p.locator('.publicacion').first().waitFor();
   return p;
 }
 const paso = async (nombre, tarea) => { await tarea(); console.log(`bien: ${nombre}`); };
 const boton = (p, name) => p.getByRole('button', { name });
 const texto = `Dos autos en la esquina ${Date.now()}`;
-const fila = (p) => p.locator('.fila', { hasText: texto });
+const fila = (p) => p.locator('.publicacion', { hasText: texto });
 
 try {
   const [ana, beto] = await Promise.all([abrir({ viewport: { width: 1360, height: 850 } }), abrir({ viewport: { width: 360, height: 740 }, isMobile: true, hasTouch: true })]);
@@ -37,11 +37,15 @@ try {
     await ana.locator('.tipos').getByRole('button', { name: 'Choque' }).click();
     await boton(ana, 'Usar mi ubicación').click();
     await ana.locator('textarea').fill(texto);
+    // Una foto de prueba, con una esquina tapada.
+    await ana.locator('input[type=file]').setInputFiles({ name: 'foto.png', mimeType: 'image/png', buffer: await ana.screenshot() });
+    await ana.locator('canvas').click({ position: { x: 30, y: 30 } });
     await boton(ana, /Avisar a los vecinos|Es otra cosa, avisar/).click();
     await ana.getByText('Este aviso es tuyo').waitFor();
     await beto.getByText('Nuevo en tu zona: choque').waitFor();
     await boton(beto, 'Ver', { exact: true }).first().waitFor();
-    await fila(beto).click();
+    await fila(beto).locator('.foto img').waitFor();
+    await fila(beto).locator('.abrir').click();
   });
 
   await paso('Beto confirma y Ana lo ve; repetir el voto lo quita', async () => {
@@ -49,6 +53,26 @@ try {
     await ana.getByRole('img', { name: '1 dicen que sigue y 0 que ya terminó' }).waitFor();
     await boton(beto, 'Sigue 1').click();
     await boton(beto, 'Sigue 0').waitFor();
+  });
+
+  await paso('conversan en la publicación', async () => {
+    await beto.getByLabel('Tu comentario').fill('Ya llegó el tránsito');
+    await beto.getByRole('button', { name: 'Comentar', exact: true }).click();
+    await ana.locator('.comentarios li', { hasText: 'Ya llegó el tránsito' }).getByText('Vecino 1').waitFor();
+    await ana.getByLabel('Tu comentario').fill('Siguen esperando la grúa');
+    await ana.getByRole('button', { name: 'Comentar', exact: true }).click();
+    await beto.locator('.comentarios li.autor', { hasText: 'Siguen esperando la grúa' }).waitFor();
+    await beto.locator('.comentarios').getByRole('button', { name: 'Borrar' }).click();
+    await ana.getByText('Ya llegó el tránsito').waitFor({ state: 'detached' });
+  });
+
+  await paso('el mapa señala la publicación que se está leyendo en el muro', async () => {
+    await boton(beto, 'Volver').click();
+    await beto.locator('.cuerpo').evaluate((c) => { c.scrollTop = c.querySelectorAll('.publicacion')[2].offsetTop - 60; });
+    await beto.locator('.publicacion.mirando').waitFor();
+    assert.equal(await beto.locator('.marca-aviso.elegida').count(), 1);
+    await beto.locator('.cuerpo').evaluate((c) => { c.scrollTop = 0; });
+    await fila(beto).locator('.abrir').click();
   });
 
   await paso('avisar lo mismo muy cerca propone confirmarlo', async () => {

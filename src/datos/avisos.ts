@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import type { Evento } from '../../nucleo/api.ts';
 import { dentroDe, estadoDe, numeroDe } from '../../nucleo/reglas.ts';
-import type { AvisoMio, Motivo, Punto, Tipo, Voto, Zona } from '../../nucleo/tipos.ts';
+import type { AvisoMio, Comentario, Motivo, Punto, Tipo, Voto, Zona } from '../../nucleo/tipos.ts';
 import { DEMO, escuchar, mirar, participar, SinRed } from './pedir.ts';
 import { anotarZona } from './telefono.ts';
 
@@ -76,7 +76,7 @@ export function empezar(alNuevo: (a: AvisoMio) => void) {
   });
 }
 
-export async function avisar(a: { tipo: Tipo; punto: Punto; texto: string }): Promise<string> {
+export async function avisar(a: { tipo: Tipo; punto: Punto; texto: string; foto?: string }): Promise<string> {
   enviando = true;
   try {
     const nuevo = await participar<AvisoMio>('POST', '/avisos', a);
@@ -92,6 +92,20 @@ export async function votar(a: AvisoMio, voto: Voto) {
 export async function cerrar(id: string) { cambiar(await participar<AvisoMio>('POST', `/avisos/${id}/cerrar`)); }
 export async function borrar(id: string) { await participar('DELETE', `/avisos/${id}`); sacar(id); }
 export const denunciar = (id: string, motivo: Motivo) => participar('POST', `/avisos/${id}/denuncia`, { motivo });
+
+/** Cuántos comentarios tiene ahora, sin esperar a que avise el servidor. */
+async function recontar(id: string) {
+  const a = estado.avisos.find((x) => x.id === id);
+  if (a) cambiar({ ...a, comentarios: (await mirar<Comentario[]>(`/avisos/${id}/comentarios`)).length });
+}
+export async function comentar(aviso: string, texto: string): Promise<Comentario[]> {
+  const lista = await participar<Comentario[]>('POST', `/avisos/${aviso}/comentarios`, { texto });
+  const a = estado.avisos.find((x) => x.id === aviso);
+  if (a) cambiar({ ...a, comentarios: lista.length });
+  return lista;
+}
+export async function borrarComentario(id: string, aviso: string) { await participar('DELETE', `/comentarios/${id}`); await recontar(aviso); }
+export async function denunciarComentario(id: string, aviso: string, motivo: Motivo) { await participar('POST', `/comentarios/${id}/denuncia`, { motivo }); await recontar(aviso); }
 
 export function cambiarZona(zona?: Zona) {
   guardar(ZONA, zona);
