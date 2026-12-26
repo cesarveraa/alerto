@@ -17,6 +17,13 @@ interface Props {
   alElegir: (r: Reporte) => void;
 }
 
+/** En pantallas anchas el panel tapa la izquierda del mapa: lo que se mira queda al centro de lo que sí se ve. */
+const desfase = () => (matchMedia('(max-width: 52rem)').matches ? 0 : 208);
+
+function irA(m: L.Map, p: Punto, zoom: number, animate: boolean) {
+  m.setView(m.unproject(m.project(p, zoom).subtract([desfase(), 0]), zoom), zoom, { animate });
+}
+
 export function Mapa({ reportes, ahora, elegido, zona, marca, centro, alMarcar, alElegir }: Props) {
   const caja = useRef<HTMLDivElement>(null);
   const mapa = useRef<L.Map>(null);
@@ -26,11 +33,12 @@ export function Mapa({ reportes, ahora, elegido, zona, marca, centro, alMarcar, 
 
   useEffect(() => {
     const elemento = caja.current!;
-    const m = L.map(elemento, { zoomControl: false }).setView([-16.508, -68.118], 13);
-    L.control.zoom({ position: 'topright', zoomInTitle: 'Acercar', zoomOutTitle: 'Alejar' }).addTo(m);
+    const m = L.map(elemento, { zoomControl: false });
+    irA(m, { lat: -16.508, lng: -68.118 }, 13, false);
+    L.control.zoom({ position: 'bottomright', zoomInTitle: 'Acercar', zoomOutTitle: 'Alejar' }).addTo(m);
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(m);
     m.on('click', (e) => funciones.current.alMarcar({ lat: e.latlng.lat, lng: e.latlng.lng }));
-    m.on('moveend', () => { const { lat, lng } = m.getCenter(); centro.current = { lat, lng }; });
+    m.on('moveend', () => { const { lat, lng } = m.containerPointToLatLng(m.getSize().divideBy(2).add([desfase(), 0])); centro.current = { lat, lng }; });
     mapa.current = m;
     capas.current = { zona: L.layerGroup().addTo(m), avisos: L.layerGroup().addTo(m), marca: L.layerGroup().addTo(m) };
     const medidor = new ResizeObserver(() => m.invalidateSize({ animate: false }));
@@ -54,19 +62,20 @@ export function Mapa({ reportes, ahora, elegido, zona, marca, centro, alMarcar, 
 
   useEffect(() => {
     const capa = capas.current!.zona.clearLayers();
-    if (zona) L.circle(zona.centro, { radius: zona.radio, color: '#00664a', weight: 3, fillColor: '#00664a', fillOpacity: 0.1, interactive: false }).addTo(capa);
+    if (zona) L.circle(zona.centro, { radius: zona.radio, color: '#1f7bff', weight: 3, fillColor: '#1f7bff', fillOpacity: 0.14, interactive: false }).addTo(capa);
   }, [zona?.centro.lat, zona?.centro.lng, zona?.radio]);
 
   useEffect(() => {
     const capa = capas.current!.marca.clearLayers();
     if (marca) L.marker(marca, { icon: L.divIcon({ className: 'punto-marcado', iconSize: [34, 34] }), interactive: false, alt: 'Lugar marcado' }).addTo(capa);
-    if (marca && !mapa.current!.getBounds().contains(marca)) mapa.current!.panTo(marca, { animate: false });
+    const m = mapa.current!;
+    if (marca && (!m.getBounds().contains(marca) || m.latLngToContainerPoint(marca).x < desfase() * 2)) irA(m, marca, m.getZoom(), false);
   }, [marca?.lat, marca?.lng]);
 
   // Al abrir un aviso el mapa va hacia él.
   useEffect(() => {
     const r = reportes.find((x) => x.id === elegido);
-    if (r) mapa.current!.setView(r.punto, Math.max(mapa.current!.getZoom(), 15), { animate: !matchMedia('(prefers-reduced-motion: reduce)').matches });
+    if (r) irA(mapa.current!, r.punto, Math.max(mapa.current!.getZoom(), 15), !matchMedia('(prefers-reduced-motion: reduce)').matches);
   }, [elegido]);
 
   return <div ref={caja} className="mapa" role="region" aria-label="Mapa de avisos" />;
