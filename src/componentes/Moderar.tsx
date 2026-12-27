@@ -3,14 +3,14 @@ import { haceCuanto } from '../../nucleo/reglas.ts';
 import { MOTIVOS, TIPOS, type ComentarioDenunciado, type Denunciado, type Motivo } from '../../nucleo/tipos.ts';
 import { conClave } from '../datos/pedir.ts';
 import { useTarea, Volver } from './comunes.tsx';
-import { aImagen } from './Foto.tsx';
+import { aImagen, Carrusel } from './Foto.tsx';
 import { Senal } from './Senal.tsx';
 
 const ACCIONES = { dejar: 'Dejarlo', borrar: 'Borrarlo', bloquear: 'Borrar y bloquear el teléfono' };
 
-function FotoDenunciada({ id, clave }: { id: string; clave: string }) {
+function FotoDenunciada({ id, n, clave }: { id: string; n: number; clave: string }) {
   const [foto, setFoto] = useState('');
-  useEffect(() => { conClave<{ foto: string }>(clave, 'GET', `/moderacion/${id}/foto`).then((r) => setFoto(aImagen(r.foto)), () => {}); }, [id]);
+  useEffect(() => { conClave<{ foto: string }>(clave, 'GET', `/moderacion/${id}/foto/${n}`).then((r) => setFoto(aImagen(r.foto)), () => {}); }, [id, n]);
   return <span className="foto">{foto && <img src={foto} alt="Foto del aviso denunciado" />}</span>;
 }
 
@@ -21,8 +21,8 @@ export function Moderar({ ahora, alVolver }: { ahora: number; alVolver: () => vo
   const { ocupado, hacer, error } = useTarea();
   const cargar = async () => setLista(await conClave<{ avisos: Denunciado[]; comentarios: ComentarioDenunciado[] }>(clave, 'GET', '/moderacion'));
   const todo = lista ? [
-    ...lista.avisos.map((a) => ({ a, ruta: `/moderacion/${a.id}`, clase: 'Aviso', conFoto: a.foto })),
-    ...lista.comentarios.map((a) => ({ a, ruta: `/moderacion/${a.id}/comentario`, clase: 'Comentario', conFoto: false })),
+    ...lista.avisos.map((a) => ({ a, ruta: `/moderacion/${a.id}`, clase: 'Aviso', fotos: a.fotos })),
+    ...lista.comentarios.map((a) => ({ a, ruta: `/moderacion/${a.id}/comentario`, clase: 'Comentario', fotos: 0 })),
   ] : [];
   return (
     <>
@@ -34,11 +34,11 @@ export function Moderar({ ahora, alVolver }: { ahora: number; alVolver: () => vo
         </form>
       ) : todo.length === 0 ? <p>No hay nada denunciado.</p> : (
         <ul className="denunciados">
-          {todo.map(({ a, ruta, clase, conFoto }) => (
+          {todo.map(({ a, ruta, clase, fotos }) => (
             <li key={a.id}>
               <div className="letrero"><Senal tipo={a.tipo} /><div><strong>{TIPOS[a.tipo].nombre}{a.lugar && `, ${a.lugar}`}</strong><p>{clase}. {a.oculto ? 'Escondido' : 'Visible'}, publicado {haceCuanto(a.creado, ahora)}</p></div></div>
               <p>{a.texto}</p>
-              {conFoto && <FotoDenunciada id={a.id} clave={clave} />}
+              {fotos > 0 && <Carrusel cuantas={fotos}>{Array.from({ length: fotos }, (_, n) => <FotoDenunciada key={n} id={a.id} n={n} clave={clave} />)}</Carrusel>}
               <p className="nota">{(Object.entries(a.motivos) as [Motivo, number][]).map(([m, n]) => `${MOTIVOS[m]}: ${n}`).join('. ')}</p>
               <div className="acciones">
                 {Object.entries(ACCIONES).map(([accion, texto]) => <button key={accion} type="button" className="boton borde" disabled={ocupado} onClick={() => hacer(async () => { await conClave(clave, 'POST', ruta, { accion }); await cargar(); })}>{texto}</button>)}

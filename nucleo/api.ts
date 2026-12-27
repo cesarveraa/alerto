@@ -1,7 +1,7 @@
 import type { Almacen, Fila, FilaComentario, Vecino } from './almacen.ts';
-import { limpiarFoto } from './foto.ts';
+import { FOTOS, limpiarFoto } from './foto.ts';
 import { barrioDe, enLaCiudad, estadoDe, MAS_VIEJO, seMuestra } from './reglas.ts';
-import { MOTIVOS, TIPOS, type Aviso, type AvisoMio, type Comentario, type ComentarioDenunciado, type Denunciado, type Motivo, type Punto, type Tipo, type Voto } from './tipos.ts';
+import { MOTIVOS, TIPOS, type Aviso, type AvisoMio, type Comentario, type ComentarioDenunciado, type Denunciado, type Motivo, type Novedad, type Punto, type Tipo, type Voto } from './tipos.ts';
 
 /**
  * Las reglas de Alerto. No saben dónde corren: en el servidor usan PostgreSQL, y en la
@@ -29,6 +29,8 @@ export const COMENTARIOS_POR_HORA = 20;
 /** Con estas denuncias un aviso o un comentario se esconde hasta que alguien lo revise. */
 export const DENUNCIAS = 3;
 export const LETRAS = 200;
+/** Cuántas novedades se mandan, de la más nueva a la más vieja. */
+const NOVEDADES = 50;
 
 class Falla extends Error {
   estado: number;
@@ -36,9 +38,9 @@ class Falla extends Error {
 }
 
 type Cuerpo = Record<string, unknown>;
-interface Contexto extends Entorno { id: string; cuerpo: Cuerpo; llave?: string; yo: Vecino | null }
+interface Contexto extends Entorno { id: string; /** Qué número de foto. */ n: number; cuerpo: Cuerpo; llave?: string; yo: Vecino | null }
 
-const publico = ({ id, tipo, punto, lugar, texto, creado, visto, sigue, termino, cerrado, foto, comentarios }: Fila): Aviso => ({ id, tipo, punto, lugar, texto, creado, visto, sigue, termino, cerrado, foto, comentarios });
+const publico = ({ id, tipo, punto, lugar, texto, creado, visto, sigue, termino, cerrado, fotos, comentarios }: Fila): Aviso => ({ id, tipo, punto, lugar, texto, creado, visto, sigue, termino, cerrado, fotos, comentarios });
 const mio = (f: Fila, yo: Vecino | null): AvisoMio => ({ ...publico(f), propio: f.vecino === yo?.id, miVoto: f.miVoto ?? undefined });
 
 function opcion<T extends string>(v: unknown, opciones: Record<T, unknown>, mensaje: string): T {
@@ -94,6 +96,23 @@ async function conversacion({ almacen, yo }: Contexto, a: Fila): Promise<Comenta
   return todos.filter((c) => !c.oculto && !c.borrado).map(({ id, texto, creado, vecino: v }) => ({ id, texto, creado, vecino: orden.indexOf(v), propio: v === yo?.id }));
 }
 
+function leerFotos(v: unknown, tipo: Tipo): string[] {
+  if (v === undefined) return [];
+  if (!Array.isArray(v) || v.length > FOTOS) throw new Falla(400, `Son hasta ${FOTOS} fotos.`);
+  if (v.length && TIPOS[tipo].sinFotos) throw new Falla(400, 'En una emergencia médica no van fotos, para cuidar a la persona.');
+  return v.map((f) => {
+    const limpia = typeof f === 'string' ? limpiarFoto(f) : undefined;
+    if (!limpia) throw new Falla(400, 'No pudimos leer una de las fotos. Prueba con otra.');
+    return limpia;
+  });
+}
+
+async function laFoto({ almacen, n }: Contexto, id: string) {
+  const foto = await almacen.foto(id, n);
+  if (!foto) throw new Falla(404, 'Esa foto no está.');
+  return { foto };
+}
+
 function moderador({ esModerador, llave }: Contexto) {
   if (!esModerador(llave)) throw new Falla(401, 'Esa clave no es.');
 }
@@ -127,12 +146,11 @@ const RUTAS: Record<string, (c: Contexto) => Promise<unknown>> = {
     const tipo = opcion<Tipo>(cuerpo.tipo, TIPOS, 'Elige qué está pasando.');
     const punto = leerPunto(cuerpo.punto);
     const texto = leerTexto(cuerpo.texto, 'Cuenta qué pasa');
-    const foto = typeof cuerpo.foto === 'string' ? limpiarFoto(cuerpo.foto) : undefined;
-    if (cuerpo.foto && !foto) throw new Falla(400, 'No pudimos leer esa foto. Prueba con otra.');
+    const fotos = leerFotos(cuerpo.fotos, tipo);
     const creado = ahora();
     if (await almacen.contar(yo.id, creado - 3_600_000) >= POR_HORA) throw new Falla(429, `Son hasta ${POR_HORA} avisos por hora. Prueba más tarde.`);
     const id = crypto.randomUUID();
-    await almacen.crear({ id, vecino: yo.id, tipo, punto, lugar: barrioDe(punto), texto, creado }, foto);
+    await almacen.crear({ id, vecino: yo.id, tipo, punto, lugar: barrioDe(punto), texto, creado }, fotos);
     return contar(c, id);
   },
 
@@ -142,11 +160,19 @@ const RUTAS: Record<string, (c: Contexto) => Promise<unknown>> = {
     c.emitir({ fuera: id });
   },
 
-  async 'GET /avisos/:id/foto'(c) {
-    const { id } = await elAviso(c);
-    const foto = await c.almacen.foto(id);
-    if (!foto) throw new Falla(404, 'Este aviso no tiene foto.');
-    return { foto };
+  async 'GET /avisos/:id/foto/:n'(c) { return laFoto(c, (await elAviso(c)).id); },
+
+  /** Lo que hicieron los demás en tus publicaciones. Tampoco aquí se dice quién fue. */
+  async 'GET /novedades'(c): Promise<{ ahora: number; novedades: Novedad[] }> {
+    const { almacen, yo } = c;
+    const ahora = c.ahora();
+    if (!yo) return { ahora, novedades: [] };
+    const mios = (await almacen.avisosDe(yo.id, ahora - MAS_VIEJO)).filter((a) => !a.oculto && seMuestra(a, ahora));
+    const votos = await almacen.resumenDeVotos(mios.map((a) => a.id));
+    const dichos = await Promise.all(mios.filter((a) => a.comentarios > 0).map(async (a) => (await conversacion(c, a)).filter((x) => !x.propio)
+      .map((x): Novedad => ({ aviso: a.id, clase: 'comentario', momento: x.creado, cuantos: 1, texto: x.texto }))));
+    const novedades = [...votos.map(({ voto, ...v }): Novedad => ({ ...v, clase: voto })), ...dichos.flat()];
+    return { ahora, novedades: novedades.sort((a, b) => b.momento - a.momento).slice(0, NOVEDADES) };
   },
 
   async 'GET /avisos/:id/comentarios'(c) { return conversacion(c, await elAviso(c)); },
@@ -225,11 +251,9 @@ const RUTAS: Record<string, (c: Contexto) => Promise<unknown>> = {
   },
 
   /** Para decidir hay que poder verla, aunque el aviso esté escondido. */
-  async 'GET /moderacion/:id/foto'(c) {
+  async 'GET /moderacion/:id/foto/:n'(c) {
     moderador(c);
-    const foto = await c.almacen.foto(c.id);
-    if (!foto) throw new Falla(404, 'Este aviso no tiene foto.');
-    return { foto };
+    return laFoto(c, c.id);
   },
 
   async 'POST /moderacion/:id'(c) {
@@ -261,10 +285,11 @@ const RUTAS: Record<string, (c: Contexto) => Promise<unknown>> = {
 export async function atender(entorno: Entorno, { metodo, ruta, cuerpo, llave }: Pedido): Promise<Respuesta> {
   try {
     const [, primera = '', id = '', ...resto] = ruta.split('/');
-    const accion = `${metodo} /${[primera, id && ':id', ...resto].filter(Boolean).join('/')}`;
+    const n = /^\d$/.test(resto.at(-1) ?? '') ? Number(resto.pop()) : undefined;
+    const accion = `${metodo} /${[primera, id && ':id', ...resto, n !== undefined && ':n'].filter(Boolean).join('/')}`;
     if (!Object.hasOwn(RUTAS, accion)) throw new Falla(404, 'Esa dirección no existe.');
     const datos = await RUTAS[accion]({
-      ...entorno, id, llave, cuerpo: cuerpo && typeof cuerpo === 'object' ? cuerpo as Cuerpo : {},
+      ...entorno, id, n: n ?? 0, llave, cuerpo: cuerpo && typeof cuerpo === 'object' ? cuerpo as Cuerpo : {},
       yo: llave && primera !== 'moderacion' ? await entorno.almacen.vecinoPorHuella(await entorno.huella(llave)) : null,
     });
     return datos === undefined ? { estado: 204 } : { estado: 200, datos };

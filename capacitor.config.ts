@@ -5,10 +5,9 @@ const config: CapacitorConfig = {
   appId: 'com.cesarvera.alerto',
   appName: 'Alerto',
   webDir: 'dist',
-  backgroundColor: '#0c0f12',
+  backgroundColor: '#000000',
   plugins: {
-    // Íconos oscuros arriba, porque detrás está el mapa.
-    SystemBars: { insetsHandling: 'css', initialViewportFitValueHint: 'cover', style: 'LIGHT' },
+    SystemBars: { insetsHandling: 'css', initialViewportFitValueHint: 'cover', style: 'DARK' },
     BackgroundRunner: { label: 'com.cesarvera.alerto.revisar', src: 'segundo-plano.js', event: 'revisar', repeat: true, interval: 15, autoStart: true },
   },
 };

@@ -5,7 +5,7 @@ import { barrioDe, buscarIgual, enLaCiudad, enMetros, estadoDe, haceCuanto, metr
 import type { Aviso } from '../nucleo/tipos.ts';
 
 const AHORA = Date.UTC(2026, 11, 25, 18), HORA = 3_600_000;
-const base: Aviso = { id: 'a', tipo: 'choque', punto: { lat: -16.5, lng: -68.13 }, lugar: '', texto: '', creado: AHORA, visto: AHORA, sigue: 0, termino: 0, cerrado: false, foto: false, comentarios: 0 };
+const base: Aviso = { id: 'a', tipo: 'choque', punto: { lat: -16.5, lng: -68.13 }, lugar: '', texto: '', creado: AHORA, visto: AHORA, sigue: 0, termino: 0, cerrado: false, fotos: 0, comentarios: 0 };
 const con = (c: Partial<Aviso>): Aviso => ({ ...base, ...c });
 const estado = (c: Partial<Aviso>) => estadoDe(con(c), AHORA);
 

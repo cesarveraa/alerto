@@ -1,5 +1,7 @@
 /** Unos 450 KB. La página achica las fotos antes de mandarlas. */
 export const FOTO_MAXIMA = 600_000;
+/** Cuántas puede llevar una publicación. */
+export const FOTOS = 4;
 
 /**
  * Revisa que sea un JPEG y le quita los datos escondidos (lugar, teléfono, fecha exacta).

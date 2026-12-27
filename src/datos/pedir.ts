@@ -6,7 +6,9 @@ export const DEMO = import.meta.env.MODE === 'demo';
 export const SERVIDOR = (import.meta.env.VITE_SERVIDOR ?? '').replace(/\/$/, '');
 const LLAVE = 'alerto-llave';
 
-export const direccionDeFoto = (id: string) => `${SERVIDOR || '.'}/api/avisos/${id}/foto`;
+export const direccionDeFoto = (id: string, n: number) => `${SERVIDOR || '.'}/api/avisos/${id}/foto/${n}`;
+/** Sin llave, este teléfono todavía no publicó ni votó nada. */
+export const suLlave = () => localStorage.getItem(LLAVE) ?? undefined;
 
 export class SinRed extends Error {}
 
@@ -33,7 +35,7 @@ function revisar<T>({ estado, datos }: Respuesta): T {
 
 export const conClave = async <T>(clave: string, metodo: string, ruta: string, cuerpo?: unknown) => revisar<T>(await atender({ metodo, ruta, cuerpo, llave: clave }));
 
-export const mirar = async <T>(ruta: string) => revisar<T>(await atender({ metodo: 'GET', ruta, llave: localStorage.getItem(LLAVE) ?? undefined }));
+export const mirar = async <T>(ruta: string) => revisar<T>(await atender({ metodo: 'GET', ruta, llave: suLlave() }));
 
 async function pedirLlave(): Promise<string> {
   const { llave } = revisar<{ llave: string }>(await atender({ metodo: 'POST', ruta: '/vecinos' }));
@@ -43,7 +45,7 @@ async function pedirLlave(): Promise<string> {
 
 /** Para avisar o votar hace falta una llave. Se pide recién la primera vez, y otra si el servidor ya no la conoce. */
 export async function participar<T>(metodo: string, ruta: string, cuerpo?: unknown): Promise<T> {
-  const llave = localStorage.getItem(LLAVE) ?? await pedirLlave();
+  const llave = suLlave() ?? await pedirLlave();
   const r = await atender({ metodo, ruta, cuerpo, llave });
   return revisar<T>(r.estado === 401 ? await atender({ metodo, ruta, cuerpo, llave: await pedirLlave() }) : r);
 }

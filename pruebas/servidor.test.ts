@@ -56,18 +56,18 @@ describe.each(BASES)('servidor %s', (_, crear) => {
     expect([previo.status, previo.headers.get('access-control-allow-origin')]).toEqual([204, '*']);
     const mal = await fetch(`${url}/avisos`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{mal' });
     expect([mal.status, await mal.json()]).toEqual([400, { error: 'No se entendió el pedido.' }]);
-    expect((await pedir('POST', '/avisos', { cuerpo: { texto: 'x'.repeat(700_000) } })).status).toBe(413);
+    expect((await pedir('POST', '/avisos', { cuerpo: { texto: 'x'.repeat(2_500_000) } })).status).toBe(413);
   });
 
-  it('sirve la foto como imagen y acepta su peso solo al avisar', async () => {
+  it('sirve las fotos como imágenes y acepta su peso solo al avisar', async () => {
     const llave = await nuevo();
     const foto = Buffer.from(`\xff\xd8\xff\xda\x00\x02${'x'.repeat(300_000)}`, 'latin1');
-    const cuerpo = { tipo: 'calle', punto: { lat: -16.5, lng: -68.12 }, texto: 'Bache', foto: foto.toString('base64') };
+    const cuerpo = { tipo: 'calle', punto: { lat: -16.5, lng: -68.12 }, texto: 'Bache', fotos: Array(4).fill(foto.toString('base64')) };
     const { id } = await (await pedir('POST', '/avisos', { llave, cuerpo })).json() as AvisoMio;
-    const r = await fetch(`${url}/avisos/${id}/foto`);
+    const r = await fetch(`${url}/avisos/${id}/foto/3`);
     expect([r.status, r.headers.get('content-type')]).toEqual([200, 'image/jpeg']);
     expect(Buffer.from(await r.arrayBuffer()).equals(foto)).toBe(true);
-    expect((await fetch(`${url}/avisos/nada/foto`)).status).toBe(404);
+    expect((await fetch(`${url}/avisos/nada/foto/0`)).status).toBe(404);
     expect((await pedir('POST', `/avisos/${id}/comentarios`, { llave, cuerpo })).status).toBe(413);
   });
 

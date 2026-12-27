@@ -30,15 +30,20 @@ export interface Almacen {
   /** Los que se vieron después de `desde`, con el voto de `yo` si se da. Incluye los ocultos. */
   avisos(desde: number, yo?: string): Promise<Fila[]>;
   aviso(id: string, yo?: string): Promise<Fila | null>;
-  /** `foto` es un JPEG en base64. */
-  crear(a: Nuevo, foto?: string): Promise<void>;
-  foto(id: string): Promise<string | null>;
+  /** Los de una persona, sin los borrados. */
+  avisosDe(vecino: string, desde: number): Promise<Fila[]>;
+  /** Cada foto es un JPEG en base64. */
+  crear(a: Nuevo, fotos?: string[]): Promise<void>;
+  /** Se cuentan desde 0. */
+  foto(id: string, n: number): Promise<string | null>;
   /** Cuántos avisó una persona después de `desde`, aunque ya los haya borrado. */
   contar(vecino: string, desde: number): Promise<number>;
   borrar(id: string): Promise<void>;
   marcar(id: string, cambio: Partial<Pick<Fila, 'cerrado' | 'oculto' | 'revisado'>>): Promise<void>;
   /** Cada persona tiene un solo voto por aviso; sin `voto`, se quita. */
   votar(id: string, vecino: string, voto: Voto | null, momento: number): Promise<void>;
+  /** Cuántos votaron cada cosa y cuándo fue el último. */
+  resumenDeVotos(avisos: string[]): Promise<{ aviso: string; voto: Voto; cuantos: number; momento: number }[]>;
   /** Una por persona. */
   denunciar(id: string, vecino: string, motivo: Motivo, momento: number): Promise<void>;
   /** De avisos o de comentarios. */
@@ -59,6 +64,7 @@ export interface Datos {
   votos: { aviso: string; vecino: string; voto: Voto; momento: number }[];
   /** `aviso` puede ser también un comentario. */
   denuncias: { aviso: string; vecino: string; motivo: Motivo; momento: number }[];
+  /** En el orden en que se ven. */
   fotos: { aviso: string; vecino: string; foto: string }[];
   comentarios: Omit<FilaComentario, 'denuncias'>[];
 }
@@ -71,7 +77,7 @@ export function enMemoria(d: Datos = vacio(), alCambiar: (d: Datos) => void = ()
     return {
       ...a, punto: { ...a.punto }, sigue: sigue.length, termino: votos.length - sigue.length,
       visto: Math.max(a.creado, ...sigue.map((v) => v.momento)), miVoto: votos.find((v) => v.vecino === yo)?.voto,
-      denuncias: denuncias(a.id), foto: d.fotos.some((f) => f.aviso === a.id),
+      denuncias: denuncias(a.id), fotos: d.fotos.filter((f) => f.aviso === a.id).length,
       comentarios: d.comentarios.filter((c) => c.aviso === a.id && !c.oculto && !c.borrado).length,
     };
   };
@@ -90,13 +96,14 @@ export function enMemoria(d: Datos = vacio(), alCambiar: (d: Datos) => void = ()
     async crearVecino(v) { d.vecinos.push(v); cambio(); },
     async bloquear(id) { const v = d.vecinos.find((x) => x.id === id); if (v) v.bloqueado = true; cambio(); },
     async avisos(desde, yo) { return vivos().map((a) => fila(a, yo)).filter((a) => a.visto > desde); },
+    async avisosDe(vecino, desde) { return vivos().filter((a) => a.vecino === vecino).map((a) => fila(a, vecino)).filter((a) => a.visto > desde); },
     async aviso(id, yo) { const a = buscar(id); return a ? fila(a, yo) : null; },
-    async crear(a, foto) {
+    async crear(a, fotos = []) {
       d.avisos.push({ ...a, cerrado: false, oculto: false, revisado: false });
-      if (foto) d.fotos.push({ aviso: a.id, vecino: a.vecino, foto });
+      d.fotos.push(...fotos.map((foto) => ({ aviso: a.id, vecino: a.vecino, foto })));
       cambio();
     },
-    async foto(id) { return d.fotos.find((f) => f.aviso === id)?.foto ?? null; },
+    async foto(id, n) { return d.fotos.filter((f) => f.aviso === id)[n]?.foto ?? null; },
     async contar(vecino, desde) { return d.avisos.filter((a) => a.vecino === vecino && a.creado > desde).length; },
     async borrar(id) { const a = buscar(id); if (a) Object.assign(a, { borrado: true, texto: '' }); d.fotos = d.fotos.filter((f) => f.aviso !== id); cambio(); },
     async marcar(id, c) { const a = buscar(id); if (a) Object.assign(a, c); cambio(); },
@@ -104,6 +111,12 @@ export function enMemoria(d: Datos = vacio(), alCambiar: (d: Datos) => void = ()
       d.votos = d.votos.filter((v) => v.aviso !== aviso || v.vecino !== vecino);
       if (voto) d.votos.push({ aviso, vecino, voto, momento });
       cambio();
+    },
+    async resumenDeVotos(avisos) {
+      return avisos.flatMap((aviso) => (['sigue', 'termino'] as const).flatMap((voto) => {
+        const momentos = d.votos.filter((v) => v.aviso === aviso && v.voto === voto).map((v) => v.momento);
+        return momentos.length ? [{ aviso, voto, cuantos: momentos.length, momento: Math.max(...momentos) }] : [];
+      }));
     },
     denunciar,
     denunciarComentario: denunciar,

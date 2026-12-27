@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { vacio, type Almacen } from '../nucleo/almacen.ts';
+import { FOTOS } from '../nucleo/foto.ts';
 import { atender, COMENTARIOS_POR_HORA, DENUNCIAS, POR_HORA, type Entorno, type Evento } from '../nucleo/api.ts';
-import type { AvisoMio, Comentario, ComentarioDenunciado, Denunciado } from '../nucleo/tipos.ts';
+import type { AvisoMio, Comentario, ComentarioDenunciado, Denunciado, Novedad } from '../nucleo/tipos.ts';
 import { BASES } from './bases.ts';
 
 const HORA = 3_600_000;
@@ -45,7 +46,7 @@ describe.each(BASES)('API %s', (_, crear) => {
     expect(datos).toMatchObject({ texto: 'Dos autos', lugar: 'Sopocachi', sigue: 0, propio: true, cerrado: false, punto: PUNTO });
     const [visto] = (await mapa(beto)).avisos;
     expect(visto).toMatchObject({ id: datos.id, propio: false });
-    expect(Object.keys(visto).sort()).toEqual(['cerrado', 'comentarios', 'creado', 'foto', 'id', 'lugar', 'miVoto', 'propio', 'punto', 'sigue', 'termino', 'texto', 'tipo', 'visto']);
+    expect(Object.keys(visto).sort()).toEqual(['cerrado', 'comentarios', 'creado', 'fotos', 'id', 'lugar', 'miVoto', 'propio', 'punto', 'sigue', 'termino', 'texto', 'tipo', 'visto']);
     expect(eventos).toEqual([{ aviso: expect.not.objectContaining({ propio: expect.anything() }) }]);
     expect((await mapa()).avisos).toHaveLength(1);
   });
@@ -142,18 +143,54 @@ describe.each(BASES)('API %s', (_, crear) => {
     expect((await denunciado()).avisos).toEqual([]);
   });
 
-  it('publica con foto, sin los datos escondidos, y se va con el aviso', async () => {
+  it('publica con varias fotos, sin los datos escondidos, y se van con el aviso', async () => {
     const [ana, beto] = await nuevos(2);
-    const { datos } = await avisar(ana, { foto: JPEG });
-    expect(datos.foto).toBe(true);
-    const { foto } = (await pedir<{ foto: string }>(beto, `GET /avisos/${datos.id}/foto`)).datos;
-    expect(atob(foto)).not.toContain('GPS');
-    expect(atob(foto)).toBe('\xff\xd8\xff\xe0\x00\x04JF\xff\xda\x00\x02imagen\xff\xd9');
-    for (const mal of ['no es base64', btoa('GIF89a'), btoa('\xff\xd8\xff\xe1\xff\xff'), 'A'.repeat(700_000)]) expect((await avisar(beto, { foto: mal })).estado).toBe(400);
-    expect((await avisar(beto)).datos.foto).toBe(false);
+    const otra = btoa('\xff\xd8\xff\xda\x00\x02otra\xff\xd9');
+    const { datos } = await avisar(ana, { fotos: [JPEG, otra] });
+    expect(datos.fotos).toBe(2);
+    const foto = async (n: number | string) => (await pedir<{ foto: string }>(beto, `GET /avisos/${datos.id}/foto/${n}`));
+    expect(atob((await foto(0)).datos.foto)).toBe('\xff\xd8\xff\xe0\x00\x04JF\xff\xda\x00\x02imagen\xff\xd9');
+    expect((await foto(1)).datos.foto).toBe(otra);
+    for (const n of [2, -1, 10, '']) expect((await foto(n)).estado, String(n)).toBe(404);
+    for (const mal of ['no es base64', btoa('GIF89a'), btoa('\xff\xd8\xff\xe1\xff\xff'), 'A'.repeat(700_000), 5, null]) expect((await avisar(beto, { fotos: [JPEG, mal] })).estado).toBe(400);
+    for (const mal of [JPEG, { length: 1 }, null, Array(FOTOS + 1).fill(JPEG)]) expect((await avisar(beto, { fotos: mal })).estado).toBe(400);
+    expect((await avisar(beto)).datos.fotos).toBe(0);
+    expect((await avisar(beto, { fotos: Array(FOTOS).fill(JPEG) })).datos.fotos).toBe(FOTOS);
     await pedir(ana, `DELETE /avisos/${datos.id}`);
-    expect((await pedir(beto, `GET /avisos/${datos.id}/foto`)).estado).toBe(404);
-    expect(await almacen.foto(datos.id)).toBe(null);
+    expect((await foto(0)).estado).toBe(404);
+    expect(await almacen.foto(datos.id, 0)).toBe(null);
+  });
+
+  it('una emergencia médica no lleva fotos y dura poco', async () => {
+    const ana = await nuevo();
+    expect((await avisar(ana, { tipo: 'medica', fotos: [JPEG] })).estado).toBe(400);
+    const { id } = (await avisar(ana, { tipo: 'medica' })).datos;
+    reloj += 2 * HORA;
+    expect((await votar(await nuevo(), id, 'sigue')).estado).toBe(409);
+  });
+
+  it('cuenta las novedades solo a quien publicó, sin decir quién fue', async () => {
+    const [ana, beto, caro, dani] = await nuevos(4);
+    const { id } = (await avisar(ana)).datos;
+    const novedades = async (llave?: string) => (await pedir<{ novedades: Novedad[] }>(llave, 'GET /novedades')).datos.novedades;
+    expect(await novedades(ana)).toEqual([]);
+    reloj += 1000; await votar(beto, id, 'sigue');
+    reloj += 1000; await votar(caro, id, 'sigue');
+    reloj += 1000; await votar(dani, id, 'termino');
+    reloj += 1000; await comentar(beto, id, 'Ya llegó el tránsito');
+    reloj += 1000; await comentar(ana, id, 'Gracias');
+    expect(await novedades(ana)).toEqual([
+      { aviso: id, clase: 'comentario', momento: reloj - 1000, cuantos: 1, texto: 'Ya llegó el tránsito' },
+      { aviso: id, clase: 'termino', momento: reloj - 2000, cuantos: 1 },
+      { aviso: id, clase: 'sigue', momento: reloj - 3000, cuantos: 2 },
+    ]);
+    for (const otro of [beto, undefined, 'inventada']) expect(await novedades(otro)).toEqual([]);
+    // Lo que se borra o se quita deja de contarse.
+    await votar(dani, id, null);
+    await pedir(beto, `DELETE /comentarios/${(await leer(id))[0].id}`);
+    expect((await novedades(ana)).map((n) => n.clase)).toEqual(['sigue']);
+    await pedir(ana, `DELETE /avisos/${id}`);
+    expect(await novedades(ana)).toEqual([]);
   });
 
   it('conversa en una publicación sin decir quién es cada uno', async () => {
@@ -187,7 +224,7 @@ describe.each(BASES)('API %s', (_, crear) => {
 
   it('un comentario denunciado se esconde solo, sin tocar el aviso', async () => {
     const [ana, beto, ...otros] = await nuevos(6);
-    const { id } = (await avisar(ana, { foto: JPEG })).datos;
+    const { id } = (await avisar(ana, { fotos: [JPEG] })).datos;
     await comentar(beto, id, 'Fue el del tercer piso');
     const [malo] = await leer(id);
     const denunciar = (l: string) => pedir(l, `POST /comentarios/${malo.id}/denuncia`, { motivo: 'persona' });
@@ -199,8 +236,8 @@ describe.each(BASES)('API %s', (_, crear) => {
     expect((await mapa()).avisos).toMatchObject([{ id, comentarios: 0 }]);
     expect((await denunciado()).comentarios).toMatchObject([{ id: malo.id, texto: 'Fue el del tercer piso', lugar: 'Sopocachi', oculto: true, motivos: { persona: 3 } }]);
     expect((await pedir(ana, `POST /moderacion/${malo.id}/comentario`, { accion: 'dejar' })).estado).toBe(401);
-    expect((await pedir(ana, `GET /moderacion/${id}/foto`)).estado).toBe(401);
-    expect((await pedir('moderar', `GET /moderacion/${id}/foto`)).estado).toBe(200);
+    expect((await pedir(ana, `GET /moderacion/${id}/foto/0`)).estado).toBe(401);
+    expect((await pedir('moderar', `GET /moderacion/${id}/foto/0`)).estado).toBe(200);
     await pedir('moderar', `POST /moderacion/${malo.id}/comentario`, { accion: 'dejar' });
     expect(await leer(id)).toHaveLength(1);
     await pedir('moderar', `POST /moderacion/${malo.id}/comentario`, { accion: 'bloquear' });

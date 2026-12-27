@@ -12,17 +12,19 @@ function leer(): Datos {
 
 const mio = leer();
 const datos = crearEjemplos(Date.now());
-datos.fotos = Object.entries(FOTOS).map(([aviso, f]) => ({ aviso, vecino: 'ejemplo-0', foto: `./ejemplos/${f}` }));
+datos.fotos = Object.entries(FOTOS).flatMap(([aviso, lista]) => lista.map((f) => ({ aviso, vecino: 'ejemplo-0', foto: `./ejemplos/${f}` })));
+/** Una de las publicaciones inventadas es tuya, para que haya novedades que mostrar. */
+const inventado: object = Object.assign(datos.avisos.find((a) => a.id === 'bache-obrajes')!, { vecino: YO });
 datos.vecinos.push({ id: YO, huella: YO, creado: 0, bloqueado: false });
 datos.avisos.push(...mio.avisos);
-datos.votos.push(...mio.votos);
+datos.votos.push(...mio.votos.filter((v) => v.aviso !== 'bache-obrajes'));
 datos.denuncias.push(...mio.denuncias);
 datos.fotos.push(...mio.fotos);
 datos.comentarios.push(...mio.comentarios);
 
 const entorno: Entorno = {
   almacen: enMemoria(datos, (d) => {
-    const deMi = <T extends { vecino: string }>(lista: T[]) => lista.filter((x) => x.vecino === YO);
+    const deMi = <T extends { vecino: string }>(lista: T[]) => lista.filter((x) => x.vecino === YO && x !== inventado);
     // Sin espacio o en modo privado, vale para esta visita.
     try { localStorage.setItem(CLAVE, JSON.stringify({ avisos: deMi(d.avisos), votos: deMi(d.votos), denuncias: deMi(d.denuncias), fotos: deMi(d.fotos), comentarios: deMi(d.comentarios) })); } catch { /* */ }
   }),
@@ -33,4 +35,4 @@ const entorno: Entorno = {
   esModerador: () => true,
 };
 
-export const atenderAqui = (p: Pedido) => atender({ ...entorno, almacen: p.ruta === '/vecinos' ? { ...entorno.almacen, crearVecino: async () => {} } : entorno.almacen }, p);
+export const atenderAqui = (p: Pedido) => atender({ ...entorno, almacen: p.ruta === '/vecinos' ? { ...entorno.almacen, crearVecino: async () => {} } : entorno.almacen }, { ...p, llave: p.llave ?? YO });

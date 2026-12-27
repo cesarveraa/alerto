@@ -9,7 +9,7 @@ pg.types.setTypeParser(pg.types.builtins.INT8, Number);
 const FILA = `a.id, a.vecino, a.tipo, a.lugar, a.texto, a.creado, a.visto, a.sigue, a.termino, a.cerrado, a.oculto, a.revisado,
   json_build_object('lat', a.lat, 'lng', a.lng) AS punto,
   (SELECT count(*) FROM denuncias WHERE aviso = a.id) AS denuncias,
-  EXISTS (SELECT 1 FROM fotos WHERE aviso = a.id) AS foto,
+  (SELECT count(*) FROM fotos WHERE aviso = a.id) AS fotos,
   (SELECT count(*) FROM comentarios WHERE aviso = a.id AND NOT oculto AND NOT borrado) AS comentarios,
   (SELECT voto FROM votos WHERE aviso = a.id AND vecino = $2) AS "miVoto"`;
 
@@ -27,13 +27,14 @@ export async function conectar(url: string) {
     async bloquear(id) { await filas('UPDATE vecinos SET bloqueado = true WHERE id = $1', [id]); },
     avisos: (desde, yo) => filas<Fila>(`SELECT ${FILA} FROM avisos a WHERE NOT a.borrado AND a.visto > $1`, [desde, yo ?? null]),
     async aviso(id, yo) { return (await filas<Fila>(`SELECT ${FILA} FROM avisos a WHERE NOT a.borrado AND a.id = $1`, [id, yo ?? null]))[0] ?? null; },
-    async crear(a, foto) {
-      // En un solo pedido: nunca queda un aviso a medias, sin su foto.
+    avisosDe: (vecino, desde) => filas<Fila>(`SELECT ${FILA} FROM avisos a WHERE NOT a.borrado AND a.visto > $1 AND a.vecino = $2`, [desde, vecino]),
+    async crear(a, fotos = []) {
+      // En un solo pedido: nunca queda un aviso a medias, sin sus fotos.
       await filas(`WITH nuevo AS (INSERT INTO avisos (id, vecino, tipo, lat, lng, lugar, texto, creado, visto) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8) RETURNING id)
-        INSERT INTO fotos SELECT id, $9::bytea FROM nuevo WHERE $9::bytea IS NOT NULL`,
-        [a.id, a.vecino, a.tipo, a.punto.lat, a.punto.lng, a.lugar, a.texto, a.creado, foto ? Buffer.from(foto, 'base64') : null]);
+        INSERT INTO fotos (aviso, orden, jpeg) SELECT id, f.orden - 1, f.jpeg FROM nuevo, unnest($9::bytea[]) WITH ORDINALITY f(jpeg, orden)`,
+        [a.id, a.vecino, a.tipo, a.punto.lat, a.punto.lng, a.lugar, a.texto, a.creado, fotos.map((f) => Buffer.from(f, 'base64'))]);
     },
-    async foto(id) { return (await filas<{ jpeg: Buffer }>('SELECT jpeg FROM fotos WHERE aviso = $1', [id]))[0]?.jpeg.toString('base64') ?? null; },
+    async foto(id, n) { return (await filas<{ jpeg: Buffer }>('SELECT jpeg FROM fotos WHERE aviso = $1 AND orden = $2', [id, n]))[0]?.jpeg.toString('base64') ?? null; },
     async contar(vecino, desde) { return (await filas<{ n: number }>('SELECT count(*) AS n FROM avisos WHERE vecino = $1 AND creado > $2', [vecino, desde]))[0].n; },
     async borrar(id) { await filas("WITH sin AS (DELETE FROM fotos WHERE aviso = $1) UPDATE avisos SET borrado = true, texto = '' WHERE id = $1", [id]); },
     async marcar(id, { cerrado, oculto, revisado }) {
@@ -43,6 +44,7 @@ export async function conectar(url: string) {
       if (!voto) await filas('DELETE FROM votos WHERE aviso = $1 AND vecino = $2', [aviso, vecino]);
       else await filas('INSERT INTO votos VALUES ($1, $2, $3, $4) ON CONFLICT (aviso, vecino) DO UPDATE SET voto = excluded.voto, momento = excluded.momento', [aviso, vecino, voto, momento]);
     },
+    resumenDeVotos: (avisos) => filas('SELECT aviso, voto, count(*) AS cuantos, max(momento) AS momento FROM votos WHERE aviso = ANY($1) GROUP BY 1, 2', [avisos]),
     async denunciar(aviso, vecino, motivo, momento) { await filas('INSERT INTO denuncias VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING', [aviso, vecino, motivo, momento]); },
     async motivos(ids) {
       const lista = await filas<{ aviso: string; motivo: Motivo; n: number }>(`SELECT aviso, motivo, count(*) AS n FROM (
@@ -69,7 +71,7 @@ export async function conectar(url: string) {
     async vacia() { return (await filas('SELECT 1 FROM avisos LIMIT 1')).length === 0; },
     async cargar(d: Datos) {
       for (const v of d.vecinos) await almacen.crearVecino(v);
-      for (const a of d.avisos) await almacen.crear(a, d.fotos.find((f) => f.aviso === a.id)?.foto);
+      for (const a of d.avisos) await almacen.crear(a, d.fotos.filter((f) => f.aviso === a.id).map((f) => f.foto));
       for (const c of d.comentarios) await almacen.comentar(c);
       for (const v of d.votos) await almacen.votar(v.aviso, v.vecino, v.voto, v.momento);
       for (const x of d.denuncias) await almacen.denunciar(x.aviso, x.vecino, x.motivo, x.momento);

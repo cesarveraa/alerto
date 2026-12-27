@@ -2,6 +2,7 @@ import L from 'leaflet';
 import { useEffect, useRef, type RefObject } from 'react';
 import { estadoDe } from '../../nucleo/reglas.ts';
 import { TIPOS, type Aviso, type Punto, type Zona } from '../../nucleo/tipos.ts';
+import { ANGOSTO } from './comunes.tsx';
 import { senalHtml } from './Senal.tsx';
 
 interface Props {
@@ -11,6 +12,8 @@ interface Props {
   /** El que se está viendo en el muro. */
   mirando?: string;
   zona?: Zona;
+  /** Dónde está la persona, si tocó el botón. Cada vez que cambia, el mapa va hacia ahí. */
+  yo?: Punto;
   /** Punto que se está marcando; si existe, tocar el mapa lo mueve. */
   marca?: Punto;
   /** Aquí se deja el centro de lo que se está viendo. */
@@ -21,14 +24,10 @@ interface Props {
   alElegir: (r: Aviso) => void;
 }
 
-/** Lo que ocupan el nombre y el botón de emergencia arriba, en el teléfono. */
-const TITULO = 64;
-const ANGOSTO = matchMedia('(max-width: 52rem)');
-
-export function Mapa({ avisos, ahora, elegido, mirando, zona, marca, centro, panel, alMarcar, alElegir }: Props) {
+export function Mapa({ avisos, ahora, elegido, mirando, zona, yo, marca, centro, panel, alMarcar, alElegir }: Props) {
   const caja = useRef<HTMLDivElement>(null);
   const mapa = useRef<L.Map>(null);
-  const capas = useRef<{ avisos: L.LayerGroup; zona: L.LayerGroup; marca: L.LayerGroup }>(null);
+  const capas = useRef<{ avisos: L.LayerGroup; zona: L.LayerGroup; marca: L.LayerGroup; yo: L.LayerGroup }>(null);
   const funciones = useRef({ alMarcar, alElegir });
   useEffect(() => { funciones.current = { alMarcar, alElegir }; });
 
@@ -36,7 +35,9 @@ export function Mapa({ avisos, ahora, elegido, mirando, zona, marca, centro, pan
   function corrido(m: L.Map): [number, number] {
     const p = panel.current?.getBoundingClientRect();
     if (!p) return [0, 0];
-    return ANGOSTO.matches ? [0, (Math.min(p.height, m.getSize().y * .6) - TITULO) / 2] : [-p.right / 2, 0];
+    // En el teléfono solo tapa la hoja; las demás pantallas van delante y al volver se ve el mapa entero.
+    if (ANGOSTO.matches) return [0, panel.current!.classList.contains('hoja') ? Math.max(0, Math.min(m.getContainer().getBoundingClientRect().bottom - p.top, m.getSize().y * .6)) / 2 : 0];
+    return [-p.right / 2, 0];
   }
   function irA(m: L.Map, p: Punto, zoom: number, animate: boolean) {
     m.setView(m.unproject(m.project(p, zoom).add(corrido(m)), zoom), zoom, { animate });
@@ -51,7 +52,7 @@ export function Mapa({ avisos, ahora, elegido, mirando, zona, marca, centro, pan
     m.on('click', (e) => funciones.current.alMarcar({ lat: e.latlng.lat, lng: e.latlng.lng }));
     m.on('moveend', () => { const { lat, lng } = m.containerPointToLatLng(m.getSize().divideBy(2).subtract(corrido(m))); centro.current = { lat, lng }; });
     mapa.current = m;
-    capas.current = { zona: L.layerGroup().addTo(m), avisos: L.layerGroup().addTo(m), marca: L.layerGroup().addTo(m) };
+    capas.current = { zona: L.layerGroup().addTo(m), avisos: L.layerGroup().addTo(m), marca: L.layerGroup().addTo(m), yo: L.layerGroup().addTo(m) };
     const medidor = new ResizeObserver(() => m.invalidateSize({ animate: false }));
     medidor.observe(elemento);
     return () => { medidor.disconnect(); m.remove(); };
@@ -83,6 +84,13 @@ export function Mapa({ avisos, ahora, elegido, mirando, zona, marca, centro, pan
     if (marca && (!m.getBounds().contains(marca) || tapado(m, marca))) irA(m, marca, m.getZoom(), false);
   }, [marca?.lat, marca?.lng]);
 
+  useEffect(() => {
+    const capa = capas.current!.yo.clearLayers();
+    if (!yo) return;
+    L.circleMarker(yo, { radius: 9, color: '#fff', weight: 3, fillColor: '#1f7bff', fillOpacity: 1, interactive: false }).addTo(capa);
+    irA(mapa.current!, yo, Math.max(mapa.current!.getZoom(), 16), false);
+  }, [yo]);
+
   // Al empezar a marcar, el punto queda al centro de lo que se ve.
   useEffect(() => { if (marca) irA(mapa.current!, marca, Math.max(mapa.current!.getZoom(), 14), false); }, [Boolean(marca)]);
 
@@ -101,7 +109,7 @@ export function Mapa({ avisos, ahora, elegido, mirando, zona, marca, centro, pan
   function tapado(m: L.Map, p: Punto) {
     const { x, y } = m.latLngToContainerPoint(p);
     const [dx, dy] = corrido(m);
-    return ANGOSTO.matches ? y < TITULO || y > m.getSize().y - TITULO - dy * 2 : x < -dx * 2;
+    return ANGOSTO.matches ? y < 0 || y > m.getSize().y - dy * 2 : x < -dx * 2;
   }
 
   return <div ref={caja} className="mapa" role="region" aria-label="Mapa de avisos" />;

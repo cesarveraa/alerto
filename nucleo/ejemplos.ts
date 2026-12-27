@@ -30,7 +30,7 @@ const COMENTARIOS: Record<string, [number, number, string][]> = {
 };
 
 /** Fotos libres que ilustran los ejemplos; no son de La Paz. Autores y licencias en public/ejemplos/CREDITOS.md. */
-export const FOTOS: Record<string, string> = { 'bache-obrajes': 'tapa.jpg', 'rio-calacoto': 'inundacion.jpg' };
+export const FOTOS: Record<string, string[]> = { 'bache-obrajes': ['tapa.jpg'], 'rio-calacoto': ['inundacion.jpg', 'inundacion-2.jpg'] };
 
 /** Los avisos de ejemplo con sus vecinos y sus votos, listos para una base vacía. */
 export function crearEjemplos(ahora: number): Datos {

@@ -1,4 +1,4 @@
-import { TIPOS, type Aviso, type Estado, type Punto, type Tipo, type Zona } from './tipos.ts';
+import { TIPOS, type Aviso, type Estado, type Novedad, type Punto, type Tipo, type Zona } from './tipos.ts';
 
 const HORA = 3_600_000;
 export const VECINOS = 3;
@@ -46,11 +46,17 @@ export function haceCuanto(momento: number, ahora: number): string {
   return dias === 1 ? 'ayer' : `hace ${dias} días`;
 }
 
-/** Lo que terminó se puede consultar un día más; después sale del mapa. */
+/** Cómo se cuenta una novedad, en la app y en la notificación. */
+export function contarNovedad({ clase, cuantos }: Novedad): string {
+  if (clase === 'comentario') return 'Comentaron en tu publicación';
+  return `${cuantos === 1 ? '1 vecino dice' : `${cuantos} vecinos dicen`} que ${clase === 'sigue' ? 'sigue' : 'ya terminó'}`;
+}
+
 /** Android identifica cada notificación con un número: sale siempre igual del mismo aviso. */
 export const numeroDe = (id: string) => [...id].reduce((n, l) => (n * 31 + l.charCodeAt(0)) % 2_000_000_000, 7);
 
 export const DIA = 24 * HORA;
+/** Lo que terminó se puede consultar un día más; después sale del mapa. */
 export const seMuestra = (a: Aviso, ahora: number) => ahora - a.visto < TIPOS[a.tipo].horas * HORA + DIA;
 
 /** Lo más atrás que puede estar un aviso que todavía se muestra. */

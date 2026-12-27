@@ -45,9 +45,17 @@ CREATE TABLE IF NOT EXISTS denuncias (
 );
 
 CREATE TABLE IF NOT EXISTS fotos (
-  aviso text PRIMARY KEY REFERENCES avisos ON DELETE CASCADE,
-  jpeg  bytea NOT NULL
+  aviso text NOT NULL REFERENCES avisos ON DELETE CASCADE,
+  orden integer NOT NULL DEFAULT 0,
+  jpeg  bytea NOT NULL,
+  PRIMARY KEY (aviso, orden)
 );
+-- Las bases de antes guardaban una sola foto por aviso.
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'fotos'::regclass AND attname = 'orden') THEN
+    ALTER TABLE fotos ADD COLUMN orden integer NOT NULL DEFAULT 0, DROP CONSTRAINT fotos_pkey, ADD PRIMARY KEY (aviso, orden);
+  END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS comentarios (
   id       text PRIMARY KEY,

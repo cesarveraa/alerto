@@ -1,25 +1,51 @@
 import { useEffect, useRef, useState } from 'react';
-import { buscarIgual, dentroDe, enMetros, estadoDe, haceCuanto, ordenar, VECINOS } from '../nucleo/reglas.ts';
+import { buscarIgual, contarNovedad, dentroDe, enMetros, estadoDe, haceCuanto, ordenar, VECINOS } from '../nucleo/reglas.ts';
 import { NIVELES, TIPOS, type Nivel, type Punto, type Tipo } from '../nucleo/tipos.ts';
 import { Avisar, ElegirTipo, UsarUbicacion } from './componentes/Avisar.tsx';
-import { Volver } from './componentes/comunes.tsx';
+import { Barra, Dibujo, DIBUJOS, useAngosto, Volver } from './componentes/comunes.tsx';
 import { Detalle } from './componentes/Detalle.tsx';
 import { Mapa } from './componentes/Mapa.tsx';
 import { Moderar } from './componentes/Moderar.tsx';
+import { Novedades } from './componentes/Novedades.tsx';
 import { Muro } from './componentes/Publicacion.tsx';
 import { useHoja } from './componentes/useHoja.ts';
-import { buscarPorNumero, cambiarZona, empezar, useEstado } from './datos/avisos.ts';
+import { buscarPorNumero, cambiarZona, empezar, marcarMiradas, useEstado } from './datos/avisos.ts';
 import { DEMO } from './datos/pedir.ts';
-import { alTocarNotificacion, alVolverAtras, PUEDE_NOTIFICAR, pedirNotificaciones } from './datos/telefono.ts';
+import { alTocarNotificacion, alVolverAtras, avisoDelEnlace, enlaceDe, miUbicacion, PUEDE_NOTIFICAR, pedirNotificaciones } from './datos/telefono.ts';
 
-type Vista = { en: 'lista' } | { en: 'aviso'; id: string } | { en: 'avisar'; tipo?: Tipo } | { en: 'zona' } | { en: 'acerca' } | { en: 'moderar' };
-const LISTA: Vista = { en: 'lista' };
+/** Las de abajo. En la computadora el mapa siempre se ve, y al costado va el muro o las novedades. */
+type Pestana = 'mapa' | 'muro' | 'novedades';
+type Vista = { en: Pestana } | { en: 'aviso'; id: string } | { en: 'avisar'; tipo?: Tipo } | { en: 'zona' } | { en: 'acerca' } | { en: 'moderar' };
+const PESTANAS: [Pestana, string][] = [['mapa', 'Mapa'], ['muro', 'Muro'], ['novedades', 'Novedades']];
+const esPestana = (en: Vista['en']): en is Pestana => PESTANAS.some(([p]) => p === en);
 const CENTRO: Punto = { lat: -16.5045, lng: -68.1295 };
 const RADIOS = [300, 600, 1200];
 
+function vistaInicial(): Vista {
+  const id = avisoDelEnlace();
+  return id ? { en: 'aviso', id } : location.hash === '#moderar' ? { en: 'moderar' } : { en: 'mapa' };
+}
+
+/** La dirección acompaña a la publicación abierta, así se puede compartir y el «atrás» del navegador la cierra. */
+function anotarDireccion(antes: Vista, v: Vista) {
+  if (v.en === 'aviso') {
+    if (avisoDelEnlace() === v.id) return;
+    if (antes.en === 'aviso') history.replaceState(history.state, '', enlaceDe(v.id)); else history.pushState({ dentro: true }, '', enlaceDe(v.id));
+  } else if (antes.en === 'aviso' && avisoDelEnlace()) {
+    if (history.state?.dentro) history.back(); else history.replaceState(null, '', location.pathname + location.search);
+  }
+}
+
 export function App() {
-  const { avisos, zona, al, sinRed } = useEstado();
-  const [vista, setVista] = useState<Vista>(location.hash === '#moderar' ? { en: 'moderar' } : LISTA);
+  const { avisos, zona, al, fresco, sinRed, novedades, miradas } = useEstado();
+  const angosto = useAngosto();
+  const [vista, setVista] = useState<Vista>(vistaInicial);
+  /** Lo mismo, sin esperar a que se dibuje: la dirección puede cambiar antes. */
+  const actual = useRef(vista);
+  /** A dónde se vuelve al cerrar lo que se abrió. */
+  const [pestana, setPestana] = useState<Pestana>('mapa');
+  const [desde, setDesde] = useState(miradas);
+  const [yo, setYo] = useState<Punto>();
   const [nivel, setNivel] = useState<Nivel | ''>('');
   const [terminados, setTerminados] = useState(false);
   const [marca, setMarca] = useState<Punto>(CENTRO);
@@ -36,36 +62,57 @@ export function App() {
   const { alto, setAlto, agarre } = useHoja(panel);
 
   function ir(v: Vista, texto = '') {
-    if (vista.en === 'lista') lectura.current = v.en === 'aviso' ? cuerpo.current?.scrollTop ?? 0 : 0;
-    const hasta = v.en === 'lista' && vista.en === 'aviso' && !texto ? lectura.current : 0;
+    const antes = actual.current;
+    if (esPestana(antes.en)) lectura.current = v.en === 'aviso' ? cuerpo.current?.scrollTop ?? 0 : 0;
+    const hasta = esPestana(v.en) && antes.en === 'aviso' && !texto ? lectura.current : 0;
+    if (esPestana(v.en)) setPestana(v.en);
+    if (v.en === 'novedades' && antes.en !== 'aviso') setDesde(miradas);
+    anotarDireccion(antes, v);
+    actual.current = v;
     setVista(v);
     setMirando(undefined);
     setMensaje(texto ? { texto } : undefined);
     setAhora(Date.now());
     if (v.en === 'zona') setMarca(zona?.centro ?? CENTRO);
-    // Para marcar un lugar hace falta ver el mapa; para elegir el tipo o leer, no tanto.
-    setAlto((v.en === 'avisar' && !v.tipo) || v.en === 'acerca' || v.en === 'moderar' ? 'alto' : 'medio');
-    requestAnimationFrame(() => { cuerpo.current?.scrollTo(0, hasta); if (v.en !== 'lista') cuerpo.current?.querySelector<HTMLElement>('h2')?.focus(); });
+    setAlto('medio');
+    requestAnimationFrame(() => { cuerpo.current?.scrollTo(0, hasta); if (!esPestana(v.en) || v.en === 'novedades') panel.current?.querySelector<HTMLElement>('h2')?.focus(); });
   }
+
+  const volver = (texto?: string) => ir({ en: pestana }, texto);
 
   /** Un paso atrás. Devuelve `false` si ya no hay a dónde volver. */
   function atras(): boolean {
     const dialogo = document.querySelector('dialog[open]');
     if (dialogo) { (dialogo as HTMLDialogElement).close(); return true; }
     if (vista.en === 'avisar' && vista.tipo) { ir({ en: 'avisar' }); return true; }
-    if (vista.en !== 'lista') { ir(LISTA); return true; }
-    if (alto === 'alto') { setAlto('medio'); return true; }
+    if (!esPestana(vista.en)) { volver(); return true; }
+    if (vista.en !== 'mapa' && angosto) { ir({ en: 'mapa' }); return true; }
     return false;
   }
 
-  const acciones = useRef({ ir, atras });
-  useEffect(() => { acciones.current = { ir, atras }; });
+  /** Cuando cambia la dirección: el «atrás» del navegador o un enlace a otra publicación. */
+  function seguirDireccion() {
+    const id = avisoDelEnlace();
+    const v = actual.current;
+    if (id && !(v.en === 'aviso' && v.id === id)) ir({ en: 'aviso', id });
+    else if (!id && v.en === 'aviso') volver();
+  }
+
+  const acciones = useRef({ ir, atras, seguirDireccion });
+  useEffect(() => { acciones.current = { ir, atras, seguirDireccion }; });
+  useEffect(() => { if (vista.en === 'novedades') marcarMiradas(); }, [vista.en, novedades]);
   useEffect(() => {
-    empezar((a) => { setAhora(Date.now()); setMensaje({ texto: `Nuevo en tu zona: ${TIPOS[a.tipo].nombre.toLowerCase()}${a.lugar && `, ${a.lugar}`}.`, ver: a.id }); });
+    empezar((a) => { setAhora(Date.now()); setMensaje({ texto: `Nuevo en tu zona: ${TIPOS[a.tipo].nombre.toLowerCase()}${a.lugar && `, ${a.lugar}`}.`, ver: a.id }); }, (n) => {
+      setAhora(Date.now());
+      const v = actual.current;
+      if (v.en !== 'novedades' && !(v.en === 'aviso' && v.id === n.aviso)) setMensaje({ texto: `${contarNovedad(n)}.`, ver: n.aviso });
+    });
     alTocarNotificacion(async (n) => { const a = await buscarPorNumero(n); if (a) acciones.current.ir({ en: 'aviso', id: a.id }); });
     const reloj = setInterval(() => setAhora(Date.now()), 30_000);
     const soltar = alVolverAtras(() => acciones.current.atras());
-    return () => { clearInterval(reloj); soltar(); };
+    const direccion = () => acciones.current.seguirDireccion();
+    addEventListener('popstate', direccion);
+    return () => { clearInterval(reloj); soltar(); removeEventListener('popstate', direccion); };
   }, []);
 
   const elegido = vista.en === 'aviso' ? avisos.find((a) => a.id === vista.id) : undefined;
@@ -76,10 +123,12 @@ export function App() {
   const enMapa = elegido && !lista.includes(elegido) ? [...lista, elegido] : lista;
   const ver = (id: string) => ir({ en: 'aviso', id });
 
+  const sinMirar = novedades.filter((n) => n.momento > miradas && avisos.some((a) => a.id === n.aviso)).length;
+
   /** Al recorrer el muro, el mapa va siguiendo la publicación que quedó arriba. */
   function seguir() {
     const c = cuerpo.current!;
-    if (vista.en !== 'lista') return;
+    if (vista.en !== 'mapa' && vista.en !== 'muro') return;
     const borde = c.getBoundingClientRect().top + 90;
     const arriba = c.scrollTop < 40 ? undefined : [...c.querySelectorAll<HTMLElement>('[data-aviso]')].find((e) => e.getBoundingClientRect().bottom > borde);
     setMirando(arriba && arriba.getBoundingClientRect().top < borde + 60 ? arriba.dataset.aviso : undefined);
@@ -96,42 +145,75 @@ export function App() {
   async function usarZona() {
     cambiarZona({ centro: marca, radio: zona?.radio ?? 600 });
     const avisan = await pedirNotificaciones().catch(() => false);
-    ir(LISTA, avisan ? 'Listo. Te avisamos cuando pase algo en tu zona.' : 'Listo. Lo de tu zona sale primero.');
+    ir({ en: 'muro' }, avisan ? 'Listo. Te avisamos cuando pase algo en tu zona.' : 'Listo. Lo de tu zona sale primero.');
   }
+
+  function verEnMapa(id: string) {
+    ir({ en: 'mapa' });
+    setMirando(id);
+  }
+
+  async function ubicar() {
+    try { setYo(await miUbicacion()); } catch (e) { setMensaje({ texto: (e as Error).message }); }
+  }
+
+  const avisarAlgo = () => { setMarca(centroVisto.current); ir({ en: 'avisar' }); };
+
+  const filtros = (
+    <fieldset className="filtros"><legend className="oculto">Ver</legend>
+      {([['', 'Todo'], ...Object.entries(NIVELES)] as [Nivel | '', string][]).map(([v, t]) => (
+        <label key={v}><input type="radio" name="nivel" checked={nivel === v} onChange={() => setNivel(v)} /><span>{t}</span></label>
+      ))}
+    </fieldset>
+  );
+  /** En el teléfono, el mapa solo; el panel aparece con las demás pestañas. */
+  const soloMapa = angosto && vista.en === 'mapa';
+  const enElMuro = vista.en === 'muro' || (vista.en === 'mapa' && !angosto);
+  const modo = vista.en === 'aviso' ? 'entero' : marcando ? `hoja ${alto}` : 'pantalla';
+
+  const mensajes = (
+    <>
+      {mensaje && <p className="mensaje" role="status">{mensaje.texto}{mensaje.ver && <button type="button" className="enlace" onClick={() => ver(mensaje.ver!)}>Ver</button>}</p>}
+      {sinRed && <p className="mensaje oscuro" role="status">Sin conexión.{al ? ` Estos avisos llegaron ${haceCuanto(al, ahora)}.` : ' Los avisos aparecen cuando vuelva.'}</p>}
+    </>
+  );
 
   return (
     <div className="app">
       <header>
-        <h1><button type="button" onClick={() => ir(LISTA)}><img src="./icono.svg" alt="" width="40" height="40" />Alerto</button></h1>
-        <button type="button" className="boton emergencia" onClick={() => emergencia.current?.showModal()}>Emergencia</button>
+        <h1><button type="button" onClick={() => ir({ en: 'mapa' })}><img src="./icono.svg" alt="" width="40" height="40" />Alerto</button></h1>
+        <button type="button" className="boton emergencia" onClick={() => emergencia.current?.showModal()}><Dibujo trazo={DIBUJOS.telefono} />Emergencia</button>
       </header>
 
       <main>
         <Mapa
-          avisos={enMapa} ahora={ahora} elegido={elegido?.id} mirando={mirando} zona={vista.en === 'zona' ? { centro: marca, radio: zona?.radio ?? 600 } : zona} marca={marcando ? marca : undefined}
+          avisos={enMapa} ahora={ahora} elegido={elegido?.id} mirando={mirando} zona={vista.en === 'zona' ? { centro: marca, radio: zona?.radio ?? 600 } : zona} yo={yo} marca={marcando ? marca : undefined}
           centro={centroVisto} panel={panel} alMarcar={(p) => { if (marcando) marcar(p); }}
           alElegir={(a) => { if (marcando) marcar(a.punto); else ver(a.id); }}
         />
 
-        <section className={`panel ${alto}`} ref={panel} aria-label="Avisos">
-          <button type="button" className="agarre" aria-label={alto === 'alto' ? 'Achicar el panel' : 'Agrandar el panel'} {...agarre} />
-          <div className="cuerpo" ref={cuerpo} onScroll={seguir}>
-            {mensaje && <p className="mensaje" role="status">{mensaje.texto}{mensaje.ver && <button type="button" className="enlace" onClick={() => ver(mensaje.ver!)}>Ver</button>}</p>}
-            {sinRed && <p className="mensaje oscuro" role="status">Sin conexión.{al ? ` Estos avisos llegaron ${haceCuanto(al, ahora)}.` : ' Los avisos aparecen cuando vuelva.'}</p>}
+        {soloMapa && <div className="sobre-mapa">{filtros}{mensajes}</div>}
 
-            {vista.en === 'lista' && (
+        <section className={`panel ${modo}`} ref={panel} aria-label="Avisos" hidden={soloMapa}>
+          <button type="button" className="agarre" aria-label={alto === 'alto' ? 'Achicar el panel' : 'Agrandar el panel'} {...agarre} />
+          {vista.en === 'aviso' && (elegido
+            ? <Detalle key={elegido.id} aviso={elegido} ahora={ahora} centro={zona?.centro} alVerEnMapa={() => verEnMapa(elegido.id)} alVolver={volver}>{mensajes}</Detalle>
+            : <div className="propia"><Barra titulo="Publicación" alVolver={() => volver()} /><div className="cuerpo">{mensajes}{fresco ? <><h2>Este aviso ya no está</h2><p>Ya terminó, venció o lo borraron.</p></> : !sinRed && <p className="nota" role="status">Buscando la publicación…</p>}</div></div>)}
+
+          {vista.en !== 'aviso' && <div className="cuerpo" ref={cuerpo} onScroll={seguir}>
+            {mensajes}
+
+            {vista.en === 'novedades' && <Novedades novedades={novedades} avisos={avisos} desde={desde} ahora={ahora} alAbrir={ver} />}
+
+            {enElMuro && (
               <>
-                <button type="button" className="boton amarillo ancho" onClick={() => { setMarca(centroVisto.current); ir({ en: 'avisar' }); }}>Avisar algo</button>
-                <fieldset className="filtros"><legend className="oculto">Ver</legend>
-                  {([['', 'Todo'], ...Object.entries(NIVELES)] as [Nivel | '', string][]).map(([v, t]) => (
-                    <label key={v}><input type="radio" name="nivel" checked={nivel === v} onChange={() => setNivel(v)} /><span>{t}</span></label>
-                  ))}
-                </fieldset>
+                {!angosto && <button type="button" className="boton rojo ancho" onClick={avisarAlgo}>Avisar algo</button>}
+                {filtros}
                 {!al && !sinRed ? <p className="nota" role="status">Buscando avisos…</p> : (
                   <>
-                    {zona && <Muro mirando={mirando} alSenalar={senalar} titulo={`En tu zona, a ${enMetros(zona.radio)} a la redonda`} vacio="Todo tranquilo por aquí." avisos={enZona} ahora={ahora} alAbrir={ver} centro={zona.centro} />}
+                    {zona && <Muro mirando={mirando} alSenalar={senalar} alDecir={(texto) => setMensaje({ texto })} titulo={`En tu zona, a ${enMetros(zona.radio)} a la redonda`} vacio="Todo tranquilo por aquí." avisos={enZona} ahora={ahora} alAbrir={ver} centro={zona.centro} />}
                     <button type="button" className="boton borde ancho" onClick={() => ir({ en: 'zona' })}>{zona ? 'Cambiar mi zona' : 'Marcar mi zona'}</button>
-                    <Muro mirando={mirando} alSenalar={senalar} titulo={zona ? 'En el resto de la ciudad' : 'En la ciudad'} vacio="No hay avisos de este tipo." avisos={resto} ahora={ahora} alAbrir={ver} centro={zona?.centro} />
+                    <Muro mirando={mirando} alSenalar={senalar} alDecir={(texto) => setMensaje({ texto })} titulo={zona ? 'En el resto de la ciudad' : 'En la ciudad'} vacio="No hay avisos de este tipo." avisos={resto} ahora={ahora} alAbrir={ver} centro={zona?.centro} />
                   </>
                 )}
                 <label className="casilla"><input type="checkbox" checked={terminados} onChange={(e) => setTerminados(e.target.checked)} />Mostrar también lo que ya terminó</label>
@@ -140,14 +222,10 @@ export function App() {
               </>
             )}
 
-            {vista.en === 'aviso' && (elegido
-              ? <Detalle key={elegido.id} aviso={elegido} ahora={ahora} centro={zona?.centro} alEscribir={() => setAlto('alto')} alVolver={(texto) => ir(LISTA, texto)} />
-              : <><h2 tabIndex={-1}>Este aviso ya no está</h2><Volver alVolver={() => ir(LISTA)} /></>)}
-
             {vista.en === 'avisar' && (vista.tipo
               ? <Avisar tipo={vista.tipo} punto={marca} igual={buscarIgual(vista.tipo, marca, avisos, ahora)} ahora={ahora} alMarcar={setMarca} alEscribir={() => setAlto('alto')}
-                  alVolver={() => ir({ en: 'avisar' })} alVer={(id, texto) => { setNivel(''); ir({ en: 'aviso', id }, texto); }} />
-              : <ElegirTipo alElegir={(tipo) => ir({ en: 'avisar', tipo })} alVolver={() => ir(LISTA)} />)}
+                  alVolver={() => ir({ en: 'avisar' })} alVer={(id, texto) => { setNivel(''); ir({ en: 'aviso', id }, texto); pedirNotificaciones().catch(() => {}); }} />
+              : <ElegirTipo alElegir={(tipo) => ir({ en: 'avisar', tipo })} alVolver={() => volver()} />)}
 
             {vista.en === 'zona' && (
               <>
@@ -158,11 +236,11 @@ export function App() {
                   {RADIOS.map((r) => <label key={r}><input type="radio" name="radio" checked={(zona?.radio ?? 600) === r} onChange={() => cambiarZona({ centro: marca, radio: r })} /><span>{enMetros(r)}</span></label>)}
                 </fieldset>
                 <button type="button" className="boton ancho" onClick={usarZona}>Usar esta zona</button>
-                {zona ? <button type="button" className="boton borde ancho" onClick={() => { cambiarZona(); ir(LISTA); }}>Quitar mi zona</button> : <Volver alVolver={() => ir(LISTA)} />}
+                {zona ? <button type="button" className="boton borde ancho" onClick={() => { cambiarZona(); volver(); }}>Quitar mi zona</button> : <Volver alVolver={() => volver()} />}
               </>
             )}
 
-            {vista.en === 'moderar' && <Moderar ahora={ahora} alVolver={() => { location.hash = ''; ir(LISTA); }} />}
+            {vista.en === 'moderar' && <Moderar ahora={ahora} alVolver={() => { location.hash = ''; volver(); }} />}
 
             {vista.en === 'acerca' && (
               <>
@@ -172,16 +250,33 @@ export function App() {
                 <h3>Cuándo desaparece</h3><p>Cuando la mayoría dice que terminó, cuando lo cierra quien avisó, o cuando pasa su tiempo sin que nadie lo confirme: un choque dura 3 horas y una calle dañada, 3 días.</p>
                 <h3>Qué escribir</h3><p>Qué pasa, dónde y por dónde pasar. No publiques nombres, placas ni señas de personas: un error puede dañar a alguien. Si ves un aviso así, denúncialo.</p>
                 <h3>Qué sabemos de ti</h3><p>Nada con tu nombre. No pedimos cuenta, correo ni teléfono. Tu zona se queda en este aparato.</p>
-                {PUEDE_NOTIFICAR && <><h3>Notificaciones</h3><p>Con la app cerrada, el teléfono revisa tu zona cada quince minutos o más, según su ahorro de batería.</p></>}
+                {PUEDE_NOTIFICAR && <><h3>Notificaciones</h3><p>Con la app cerrada, el teléfono revisa tu zona y tus publicaciones cada quince minutos o más, según su ahorro de batería.</p></>}
                 {DEMO && <><h3>Esta es una demostración</h3><p>Los avisos son inventados y lo que publiques queda solo en este aparato.</p></>}
                 <p>Alerto no reemplaza una llamada de emergencia.</p>
                 <h3>Quiénes la hicieron</h3><p>Cesar Vera y Christian Mendoza. La idea salió de <a href="https://cesarveraa.github.io/husmow/">Husmow</a>, una red para encontrar mascotas perdidas.</p>
-                <Volver alVolver={() => ir(LISTA)} />
+                <Volver alVolver={() => volver()} />
               </>
             )}
-          </div>
+          </div>}
         </section>
       </main>
+
+      {angosto && (vista.en === 'mapa' || vista.en === 'muro') && (
+        <div className="flotantes">
+          {vista.en === 'mapa' && <button type="button" className="boton redondo" aria-label="Ir a mi ubicación" onClick={ubicar}><Dibujo trazo={DIBUJOS.ubicar} /></button>}
+          <button type="button" className="boton rojo" aria-label="Avisar algo" onClick={avisarAlgo}><Dibujo trazo={DIBUJOS.avisar} />Avisar</button>
+        </div>
+      )}
+      {(!angosto || (!marcando && vista.en !== 'aviso')) && (
+        <nav className="pestanas" aria-label="Secciones">
+          {PESTANAS.filter(([p]) => angosto || p !== 'mapa').map(([p, nombre]) => (
+            <button key={p} type="button" aria-label={p === 'novedades' && sinMirar > 0 ? `${nombre}, ${sinMirar} sin mirar` : nombre} aria-current={(pestana === p || (!angosto && p === 'muro' && pestana === 'mapa')) ? 'page' : undefined} onClick={() => ir({ en: p })}>
+              <Dibujo trazo={DIBUJOS[p]} /><span>{nombre}</span>
+              {p === 'novedades' && sinMirar > 0 && <b className="cuantas">{sinMirar}</b>}
+            </button>
+          ))}
+        </nav>
+      )}
 
       <dialog ref={emergencia} aria-labelledby="t-emergencia">
         <h2 id="t-emergencia">Llama primero, avisa después</h2>

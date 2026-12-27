@@ -4,8 +4,8 @@ import { haceCuanto } from '../../nucleo/reglas.ts';
 import { TIPOS, type AvisoMio, type Punto, type Tipo } from '../../nucleo/tipos.ts';
 import { avisar, votar } from '../datos/avisos.ts';
 import { miUbicacion } from '../datos/telefono.ts';
-import { useTarea, Volver } from './comunes.tsx';
-import { ElegirFoto } from './Foto.tsx';
+import { Dibujo, DIBUJOS, useTarea, Volver } from './comunes.tsx';
+import { ElegirFotos } from './Foto.tsx';
 import { Senal } from './Senal.tsx';
 
 export const UsarUbicacion = ({ alUbicar }: { alUbicar: (p: Punto) => void }) => {
@@ -30,26 +30,28 @@ interface Props { tipo: Tipo; punto: Punto; igual?: AvisoMio; ahora: number; alM
 
 export function Avisar({ tipo, punto, igual, ahora, alMarcar, alEscribir, alVolver, alVer }: Props) {
   const [texto, setTexto] = useState('');
-  const [foto, setFoto] = useState<string>();
+  const [fotos, setFotos] = useState<string[]>([]);
+  const { nombre, llamar, sinFotos, pregunta } = TIPOS[tipo];
   const { ocupado, hacer, error } = useTarea();
   return (
     <>
-      <div className="letrero"><Senal tipo={tipo} tamano={84} /><div><h2 tabIndex={-1}>{TIPOS[tipo].nombre}</h2><p>Toca el mapa para marcar dónde es.</p></div></div>
+      <div className="letrero"><Senal tipo={tipo} tamano={84} /><div><h2 tabIndex={-1}>{nombre}</h2><p>Toca el mapa para marcar dónde es.</p></div></div>
+      {llamar && <a className="llamar" href={`tel:${llamar[1]}`}><Dibujo trazo={DIBUJOS.telefono} /><span>Primero llama: {llamar[0]}</span><strong>{llamar[1]}</strong></a>}
       <UsarUbicacion alUbicar={alMarcar} />
       {igual && (
         <div className="igual" role="status">
           <p><strong>Ya avisaron algo así muy cerca, {haceCuanto(igual.creado, ahora)}.</strong> «{igual.texto}»</p>
           {igual.propio
-            ? <button type="button" className="boton amarillo" onClick={() => alVer(igual.id, '')}>Ver mi aviso</button>
-            : <button type="button" className="boton amarillo" disabled={ocupado} onClick={() => hacer(async () => { if (igual.miVoto !== 'sigue') await votar(igual, 'sigue'); alVer(igual.id, 'Gracias por confirmarlo.'); })}>Es lo mismo, sigue</button>}
+            ? <button type="button" className="boton rojo" onClick={() => alVer(igual.id, '')}>Ver mi aviso</button>
+            : <button type="button" className="boton rojo" disabled={ocupado} onClick={() => hacer(async () => { if (igual.miVoto !== 'sigue') await votar(igual, 'sigue'); alVer(igual.id, 'Gracias por confirmarlo.'); })}>Es lo mismo, sigue</button>}
         </div>
       )}
-      <form onSubmit={(e) => { e.preventDefault(); hacer(async () => alVer(await avisar({ tipo, punto, texto, foto }), 'Listo, tus vecinos ya lo ven. Cuando tres lo confirmen, quedará confirmado.')); }}>
-        <label>{TIPOS[tipo].pregunta}<textarea required rows={3} maxLength={LETRAS} value={texto} onFocus={alEscribir} onChange={(e) => setTexto(e.target.value)} /></label>
-        <ElegirFoto alCambiar={setFoto} />
-        <p className="nota">No pongas nombres, placas ni señas de personas.</p>
+      <form onSubmit={(e) => { e.preventDefault(); hacer(async () => alVer(await avisar({ tipo, punto, texto, fotos }), 'Listo, tus vecinos ya lo ven. Cuando tres lo confirmen, quedará confirmado.')); }}>
+        <label>{pregunta}<textarea required rows={3} maxLength={LETRAS} value={texto} onFocus={alEscribir} onChange={(e) => setTexto(e.target.value)} /></label>
+        {!sinFotos && <ElegirFotos alCambiar={setFotos} />}
+        <p className="nota">{sinFotos ? 'No digas quién es ni publiques datos de su salud.' : 'No pongas nombres, placas ni señas de personas.'}</p>
         {error}
-        <button className="boton ancho" disabled={ocupado || !texto.trim()}>{ocupado ? 'Enviando…' : igual ? 'Es otra cosa, avisar' : 'Avisar a los vecinos'}</button>
+        <button className="boton rojo ancho" disabled={ocupado || !texto.trim()}>{ocupado ? 'Enviando…' : igual ? 'Es otra cosa, avisar' : 'Avisar a los vecinos'}</button>
       </form>
       <Volver alVolver={alVolver} />
     </>
