@@ -253,7 +253,7 @@ export function App() {
                 {PUEDE_NOTIFICAR && <><h3>Notificaciones</h3><p>Con la app cerrada, el teléfono revisa tu zona y tus publicaciones cada quince minutos o más, según su ahorro de batería.</p></>}
                 {DEMO && <><h3>Esta es una demostración</h3><p>Los avisos son inventados y lo que publiques queda solo en este aparato.</p></>}
                 <p>Alerto no reemplaza una llamada de emergencia.</p>
-                <h3>Quiénes la hicieron</h3><p>Cesar Vera y Christian Mendoza. La idea salió de <a href="https://cesarveraa.github.io/husmow/">Husmow</a>, una red para encontrar mascotas perdidas.</p>
+                <h3>Quiénes la hicieron</h3><p>Cesar Vera, Christian Mendoza e Ignacio Garcia. La idea salió de <a href="https://cesarveraa.github.io/husmow/">Husmow</a>, una red para encontrar mascotas perdidas.</p>
                 <Volver alVolver={() => volver()} />
               </>
             )}

@@ -129,6 +129,7 @@ Esta versión retoma los avisos entre vecinos y el diseño de aquella primera ap
 
 - Cesar Vera
 - Christian Mendoza
+- Ignacio Garcia
 
 ## Contacto
 
