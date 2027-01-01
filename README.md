@@ -111,7 +111,7 @@ Para probarla con el servidor de tu computadora, compila con `VITE_SERVIDOR=http
 
 Alerto nació de [Husmow](https://github.com/cesarveraa/husmow), nuestra red para encontrar mascotas perdidas. Un docente la vio y propuso llevarla a una incubadora de ideas de la universidad; ahí la idea creció, de avisar por una mascota a avisar por todo lo que pasa en el barrio.
 
-La primera app se hizo en Flutter, a principios de 2024: tenía el mapa, el muro y una pantalla para cada publicación. Otra versión, del mismo año, usaba datos de la NASA para estimar el riesgo de sequías, inundaciones e incendios.
+La primera app se hizo en Flutter, a principios de 2024: tenía el mapa, el muro y una pantalla para cada publicación.
 
 Esta versión retoma los avisos entre vecinos y el diseño de aquella primera app, en negro y rojo, con código nuevo.
 
@@ -123,7 +123,7 @@ Esta versión retoma los avisos entre vecinos y el diseño de aquella primera ap
 - La clave es de cada teléfono: si borras la app, ya no puedes cerrar tus avisos anteriores.
 - Las caras y las placas las tapa la persona a mano: la app no las busca sola.
 - Solo cubre La Paz y El Alto, y no está conectada con la policía, los bomberos ni la alcaldía.
-- Se probó en un emulador con Android 14 y en Chrome. Falta probarla en teléfonos reales y en iPhone.
+- Se probó en un emulador con Android 14 y en Chrome.
 
 ## Equipo
 
